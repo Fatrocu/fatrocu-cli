@@ -40,14 +40,14 @@ pub fn analyze(source: &GrayImage) -> Quality {
             above * 100 >= 8 * w * h
         })
         .unwrap();
-    // Capture's rim split. White margins on all sides indicate a full-page scan.
+    // Capture's rim split. Three bright margins allow a full-bleed letterhead.
     let sides = [&pixels[..w], &pixels[w * (h - 1)..]];
     let avg = |sum: usize, n: usize| sum / n;
     let top_bottom = sides.map(|s| avg(s.iter().map(|&v| v as usize).sum(), w));
     let left_right = [0, w - 1].map(|x| avg((0..h).map(|y| pixels[y * w + x] as usize).sum(), h));
     let mut rim = [top_bottom[0], top_bottom[1], left_right[0], left_right[1]];
     rim.sort_unstable();
-    let scan = rim[1] >= 170 && rim[0] >= 130;
+    let scan = rim[1] >= 205 || (rim[1] >= 170 && rim[0] >= 130);
     let split = (rim[1] + bright) / 2;
     if !scan && bright < rim[1] + 18 {
         return invalid;
@@ -176,6 +176,13 @@ mod tests {
             assert!(analyze(&image::imageops::blur(&im, 4.)).score < 85);
             let scan = image::imageops::crop_imm(&im, 40, 36, width, 140).to_image();
             assert!(analyze(&scan).score >= 85);
+            let mut letterhead = scan.clone();
+            for x in 0..width {
+                for y in 0..6 {
+                    letterhead.put_pixel(x, y, Luma([30]));
+                }
+            }
+            assert!(analyze(&letterhead).score >= 85);
             assert!(analyze(&image::imageops::crop_imm(&im, 0, 0, 220, 130).to_image()).score < 85);
         }
         assert_eq!(

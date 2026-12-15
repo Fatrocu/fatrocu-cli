@@ -2,7 +2,7 @@
 use crate::{
     extraction::{render_page, run_helper},
     inbox::{decode_gray, read_source},
-    quality::{Quality, analyze},
+    quality::{Quality, inspect},
     storage::outside_repository,
 };
 use anyhow::{Context, Result, ensure};
@@ -14,6 +14,8 @@ pub struct Preview {
     pub pages: u32,
     pub method: &'static str,
     pub text: String,
+    pub candidates: Vec<crate::ocr_fields::Candidate>,
+    pub deskewed: bool,
     pub quality: Option<Quality>,
 }
 
@@ -57,6 +59,8 @@ pub fn read_page(source: &Path, page: u32, expected: Option<&str>) -> Result<Pre
                 pages,
                 method: "pdf_text",
                 text: text.trim().to_owned(),
+                candidates: crate::ocr_fields::suggest(text.trim()),
+                deskewed: false,
                 quality: None,
             });
         }
@@ -66,17 +70,20 @@ pub fn read_page(source: &Path, page: u32, expected: Option<&str>) -> Result<Pre
         decode_gray(fs::read(&input)?)?
     } else {
         ensure!(page == 1, "Image has only one page");
-        let gray = decode_gray(bytes)?;
-        gray.save(&input)?;
-        gray
+        decode_gray(bytes)?
     };
-    let quality = Some(analyze(&gray));
+    let (quality, tilt) = inspect(&gray);
+    if let Some(slope) = tilt {
+        straighten(&gray, slope).save(&input)?;
+    } else if !input.exists() {
+        gray.save(&input)?;
+    }
     let base = scratch.path().join("read");
     run_helper(
         Command::new("tesseract")
             .arg(&input)
             .arg(&base)
-            .args(["-l", "tur", "--psm", "3"])
+            .args(["-l", "tur", "--psm", "6"])
             .env("OMP_THREAD_LIMIT", "1"),
     )
     .context("Local OCR needs Tesseract with Turkish language data (tur)")?;
@@ -86,6 +93,24 @@ pub fn read_page(source: &Path, page: u32, expected: Option<&str>) -> Result<Pre
         pages,
         method: "tesseract_tur",
         text: text.trim().to_owned(),
-        quality,
+        candidates: crate::ocr_fields::suggest(text.trim()),
+        deskewed: tilt.is_some(),
+        quality: Some(quality),
+    })
+}
+
+// Inverse mapping on the temporary OCR copy. The original is never overwritten.
+fn straighten(gray: &image::GrayImage, slope: f32) -> image::GrayImage {
+    let (w, h) = gray.dimensions();
+    let (cx, cy) = ((w - 1) as f32 / 2., (h - 1) as f32 / 2.);
+    let (sin, cos) = slope.atan().sin_cos();
+    image::GrayImage::from_fn(w, h, |x, y| {
+        let (dx, dy) = (x as f32 - cx, y as f32 - cy);
+        image::imageops::interpolate_bilinear(
+            gray,
+            cx + dx * cos + dy * sin,
+            cy - dx * sin + dy * cos,
+        )
+        .unwrap_or(image::Luma([255]))
     })
 }

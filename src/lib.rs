@@ -6,6 +6,7 @@ pub mod inbox;
 pub mod inference;
 pub mod model;
 pub mod ocr;
+mod ocr_fields;
 pub mod quality;
 pub mod storage;
 pub mod update;

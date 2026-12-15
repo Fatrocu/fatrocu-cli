@@ -6,6 +6,7 @@ fn pdf(path: &std::path::Path) {
         "Seller tax ID: 1234567890",
         "Seller name: Synthetic Seller",
         "Gross total: 120.00",
+        "TOPLAM 120,00 TL",
         "Tax: VAT;20;100;20",
     ];
     let mut stream = String::from("BT /F1 12 Tf 50 780 Td 16 TL ");
@@ -79,6 +80,12 @@ fn local_preview_prefers_text_and_checks_snapshot() {
     assert_eq!(result.method, "pdf_text");
     assert!(result.text.contains("SYNTHETIC-Z"));
     assert!(result.quality.is_none());
+    assert!(
+        result
+            .candidates
+            .iter()
+            .any(|c| c.field == "gross_total" && c.value == "120,00")
+    );
     assert!(read_page(&path, 2, None).is_err());
     assert!(read_page(&path, 0, None).is_err());
     assert!(read_page(&path, 1, Some("stale")).is_err());

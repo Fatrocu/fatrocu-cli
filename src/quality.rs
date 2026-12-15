@@ -10,13 +10,17 @@ pub struct Quality {
 }
 
 pub fn analyze(source: &GrayImage) -> Quality {
+    inspect(source).0
+}
+
+pub(crate) fn inspect(source: &GrayImage) -> (Quality, Option<f32>) {
     let invalid = Quality {
         score: 0,
         hint: "Check page boundaries and lighting",
     };
     let (w, h) = source.dimensions();
     if w.min(h) < 16 {
-        return invalid;
+        return (invalid, None);
     }
     let scale = (480. / w.max(h) as f64).min(1.);
     let (w, h) = (
@@ -24,7 +28,7 @@ pub fn analyze(source: &GrayImage) -> Quality {
         (h as f64 * scale).round() as usize,
     );
     if w.min(h) < 16 {
-        return invalid;
+        return (invalid, None);
     }
     let thumb = image::imageops::thumbnail(source, w as u32, h as u32);
     let pixels = thumb.as_raw();
@@ -50,7 +54,7 @@ pub fn analyze(source: &GrayImage) -> Quality {
     let scan = rim[1] >= 205 || (rim[1] >= 170 && rim[0] >= 130);
     let split = (rim[1] + bright) / 2;
     if !scan && bright < rim[1] + 18 {
-        return invalid;
+        return (invalid, None);
     }
     let mut spans = Vec::with_capacity(h);
     let mut area = 0;
@@ -73,7 +77,7 @@ pub fn analyze(source: &GrayImage) -> Quality {
         .rposition(|&(l, r)| r > l + 8)
         .map_or(0, |i| i + 1);
     if bottom < top + 12 || area * 1000 < w * h * 75 {
-        return invalid;
+        return (invalid, None);
     }
     if !scan
         && (top < 2
@@ -82,10 +86,13 @@ pub fn analyze(source: &GrayImage) -> Quality {
                 .iter()
                 .any(|&(l, r)| r > l + 8 && (l < 2 || r > w - 2)))
     {
-        return Quality {
-            score: 0,
-            hint: "Check for a cropped page",
-        };
+        return (
+            Quality {
+                score: 0,
+                hint: "Check for a cropped page",
+            },
+            None,
+        );
     }
     let (mut high, mut edges, mut strong, mut samples, mut light) =
         (0usize, 0usize, 0usize, 0usize, 0usize);
@@ -108,7 +115,7 @@ pub fn analyze(source: &GrayImage) -> Quality {
         }
     }
     if samples == 0 || edges == 0 {
-        return invalid;
+        return (invalid, None);
     }
     let measures = [
         (
@@ -148,16 +155,72 @@ pub fn analyze(source: &GrayImage) -> Quality {
         }
     }
     let score = score.round() as u8;
-    Quality {
+    let quality = Quality {
         score,
         hint: if score >= 85 { "Clear" } else { hint },
+    };
+    let tilt = if scan {
+        None
+    } else {
+        page_tilt(&spans[top..bottom])
+    };
+    (quality, tilt)
+}
+
+// Fit both paper edges away from the corners. Reject perspective and broken outlines.
+fn page_tilt(rows: &[(usize, usize)]) -> Option<f32> {
+    let rows = &rows[rows.len() / 4..rows.len() * 3 / 4];
+    if rows.len() < 32 || rows.iter().any(|&(l, r)| r <= l + 8) {
+        return None;
     }
+    let mid = (rows.len() - 1) as f32 / 2.;
+    let mut sum = [0.; 2];
+    let mut cross = [0.; 2];
+    let mut variance = 0.;
+    for (i, &(l, r)) in rows.iter().enumerate() {
+        let y = i as f32 - mid;
+        variance += y * y;
+        for (j, x) in [l, r].into_iter().enumerate() {
+            sum[j] += x as f32;
+            cross[j] += x as f32 * y;
+        }
+    }
+    let [left, right] = cross.map(|v| v / variance);
+    let slope = (left + right) / 2.;
+    if (left - right).abs() > 0.015 || !(0.015..=0.2).contains(&slope.abs()) {
+        return None;
+    }
+    for (i, &(l, r)) in rows.iter().enumerate() {
+        let offset = (i as f32 - mid) * slope;
+        for (j, x) in [l, r].into_iter().enumerate() {
+            if (x as f32 - sum[j] / rows.len() as f32 - offset).abs() > 2. {
+                return None;
+            }
+        }
+    }
+    Some(slope)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use image::Luma;
+    #[test]
+    fn only_straight_parallel_edges_are_used_for_rotation() {
+        for direction in [-1, 1] {
+            let mut edges: Vec<_> = (0..200)
+                .map(|y| {
+                    let x = (32 + direction * y / 20) as usize;
+                    (x, x + 100)
+                })
+                .collect();
+            assert!((page_tilt(&edges).unwrap() - direction as f32 * 0.05).abs() < 0.003);
+            edges[100].1 -= 12;
+            assert!(page_tilt(&edges).is_none());
+        }
+        assert!(page_tilt(&[(20, 120); 200]).is_none());
+    }
+
     #[test]
     fn capture_threshold_and_full_bleed() {
         // Same threshold fixtures as Capture's vision.test.mjs.

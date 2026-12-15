@@ -3,6 +3,7 @@ pub mod benchmark;
 pub mod export;
 pub mod extraction;
 pub mod inference;
+pub mod inbox;
 pub mod model;
 pub mod storage;
 pub mod update;

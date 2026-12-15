@@ -35,7 +35,7 @@ pub fn default_data_dir() -> Result<PathBuf> {
 }
 pub struct Store {
     pub root: PathBuf,
-    db: Connection,
+    pub(crate) db: Connection,
 }
 /// Keep source data and generated financial records out of every Git checkout.
 pub fn outside_repository(path: &Path) -> Result<()> {

@@ -25,6 +25,12 @@ struct Cli {
 }
 #[derive(Subcommand)]
 enum Commands {
+    /// Index a local folder without extraction, uploads or approvals.
+    Inbox {
+        #[arg(long)]
+        profile: String,
+        folder: PathBuf,
+    },
     /// Manage taxpayer profiles. Select a profile explicitly for every import.
     Profile {
         #[command(subcommand)]
@@ -213,9 +219,12 @@ fn run() -> Result<()> {
         .data_dir
         .map(Ok)
         .unwrap_or_else(storage::default_data_dir)?;
-    startup(root.clone());
+    if !matches!(cli.command, Commands::Inbox { .. }) {
+        startup(root.clone());
+    }
     let mut store = Store::open(root)?;
     match cli.command {
+        Commands::Inbox { profile, folder } => print(&store.scan_inbox(&profile, &folder)?)?,
         Commands::Profile { action } => match action {
             Profiles::List => print(&store.profiles()?)?,
             Profiles::Add { name, tax_id } => {

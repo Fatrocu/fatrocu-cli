@@ -1,4 +1,5 @@
 //! Literal, line-linked review suggestions. Never infer missing digits.
+use crate::model::decimal;
 use chrono::NaiveDate;
 use std::collections::BTreeMap;
 
@@ -36,9 +37,17 @@ fn identifier(s: &str) -> bool {
 
 pub fn suggest(text: &str) -> Vec<Candidate> {
     let mut fields: BTreeMap<&'static str, Option<Candidate>> = BTreeMap::new();
+    let mut subtotal = None;
+    let mut vat_table = false;
+    let mut breakdowns = Vec::new();
     for (i, raw) in text.lines().enumerate() {
         let line = raw.trim();
-        if line.is_empty() || line.len() > 512 {
+        if line.len() > 512 {
+            subtotal = None;
+            vat_table = false;
+            continue;
+        }
+        if line.is_empty() {
             continue;
         }
         let values: Vec<_> = line.split_whitespace().collect();
@@ -51,6 +60,34 @@ pub fn suggest(text: &str) -> Vec<Candidate> {
             })
             .collect();
         let labels: Vec<_> = keys.iter().map(String::as_str).collect();
+        let breakdown = match (labels.as_slice(), values.as_slice()) {
+            (["HESAPLANAN", "KDV", ..], [_, _, amount, "TL"] | [_, _, _, amount, "TL"]) => {
+                subtotal.map(|base| (base, *amount))
+            }
+            (_, [base, "TL", tax, "TL", _, "TL"]) if vat_table => Some((*base, *tax)),
+            _ => None,
+        };
+        if let Some((base, tax)) = breakdown
+            && money(base)
+            && money(tax)
+        {
+            breakdowns.push((
+                base,
+                Candidate {
+                    field: "tax_total",
+                    value: tax.into(),
+                    line: i + 1,
+                    evidence: line.into(),
+                },
+            ));
+        }
+        subtotal = match labels.as_slice() {
+            ["MAL", "HIZMET", "TOPLAMI", _] | ["MAL", "HIZMET", "TOPLAMI", _, "TL"] => {
+                Some(values[3].trim_end_matches("TL"))
+            }
+            _ => None,
+        };
+        vat_table = matches!(labels.as_slice(), ["MATRAH", "KDV", "ÖNCEKI", "BAKIYE"]);
         let mut add = |field: &'static str, value: &str| {
             fields
                 .entry(field)
@@ -117,6 +154,15 @@ pub fn suggest(text: &str) -> Vec<Candidate> {
             }
         }
     }
+    // A rate-specific VAT amount is only a total when the printed amounts reconcile.
+    if !fields.contains_key("tax_total")
+        && let [(base, tax)] = breakdowns.as_slice()
+        && let Some(Some(gross)) = fields.get("gross_total")
+        && let (Ok(b), Ok(t), Ok(g)) = (decimal(base), decimal(&tax.value), decimal(&gross.value))
+        && b.checked_add(t) == Some(g)
+    {
+        fields.insert("tax_total", Some(breakdowns.remove(0).1));
+    }
     fields.into_values().flatten().collect()
 }
 
@@ -142,6 +188,22 @@ mod tests {
             assert_eq!(text.lines().nth(s.line - 1), Some(s.evidence.as_str()));
         }
     }
+    #[test]
+    fn vat_requires_printed_values_that_reconcile() {
+        for block in [
+            "Mal hizmet toplamı 1.000,00TL\nHesaplanan KDV %20 200,00 TL",
+            "Matrah KDV Önceki bakiye\n\n1.000,00 TL 200,00 TL 0,00 TL",
+        ] {
+            let good = suggest(&format!("{block}\nÖdenecek tutar 1.200,00 TL"));
+            assert!(good.iter().any(|s| s.field == "tax_total"
+                && s.value == "200,00"
+                && s.evidence.contains("200,00")));
+            let bad = suggest(&format!("{block}\nÖdenecek tutar 1.200,01 TL"));
+            assert_eq!(bad.len(), 1);
+            assert_eq!(bad[0].field, "gross_total");
+        }
+    }
+
     #[test]
     fn net_is_separate_and_unclear_ids_are_withheld() {
         let fields = suggest(

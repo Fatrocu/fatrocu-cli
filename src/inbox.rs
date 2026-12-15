@@ -18,10 +18,12 @@ pub struct Entry {
     pub copy_of: Option<PathBuf>,
     pub similar_to: Option<PathBuf>,
     pub issue: Option<String>,
+    pub quality: Option<crate::quality::Quality>,
 }
 
 #[derive(Clone)]
 struct Thumb {
+    quality: crate::quality::Quality,
     ratio: f32,
     pixels: std::sync::Arc<[u8]>,
 }
@@ -45,20 +47,7 @@ fn close(a: &Thumb, b: &Thumb) -> bool {
     true
 }
 fn inspect(path: &Path, visual: &mut HashMap<String, Thumb>) -> Result<(String, Option<Thumb>)> {
-    let file = fs::File::open(path)?;
-    let meta = file.metadata()?;
-    const MAX: u64 = 64 * 1024 * 1024;
-    ensure!(
-        meta.is_file() && (1..=MAX).contains(&meta.len()),
-        "Empty file or over 64 MiB"
-    );
-    let mut bytes = Vec::new();
-    file.take(MAX + 1).read_to_end(&mut bytes)?;
-    ensure!(
-        bytes.len() as u64 == meta.len() && fs::metadata(path)?.modified()? == meta.modified()?,
-        "File changed during scan"
-    );
-    let hash = hex::encode(Sha256::digest(&bytes));
+    let (bytes, hash) = read_source(path)?;
     let ext = path
         .extension()
         .unwrap_or_default()
@@ -70,16 +59,11 @@ fn inspect(path: &Path, visual: &mut HashMap<String, Thumb>) -> Result<(String, 
     if let Some(bits) = visual.get(&hash) {
         return Ok((hash, Some(bits.clone())));
     }
-    let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format()?;
-    let mut limits = image::Limits::default();
-    limits.max_image_width = Some(12000);
-    limits.max_image_height = Some(12000);
-    limits.max_alloc = Some(128 * 1024 * 1024);
-    reader.limits(limits);
-    let image = reader.decode()?;
+    let image = decode_gray(bytes)?;
     let bits = Thumb {
+        quality: crate::quality::analyze(&image),
         ratio: image.width() as f32 / image.height() as f32,
-        pixels: image::imageops::thumbnail(&image.into_luma8(), 96, 128)
+        pixels: image::imageops::thumbnail(&image, 96, 128)
             .into_raw()
             .into(),
     };
@@ -131,10 +115,12 @@ impl Store {
                 copy_of: None,
                 similar_to: None,
                 issue: None,
+                quality: None,
             };
             match inspect(&e.path, visual).context("Cannot inspect file") {
                 Err(err) => e.issue = Some(format!("{err:#}")),
                 Ok((hash, bits)) => {
+                    e.quality = bits.as_ref().map(|b| b.quality);
                     if let Some(first) = hashes.get(&hash) {
                         e.copy_of = Some(PathBuf::clone(first));
                     } else {
@@ -190,4 +176,36 @@ impl FolderScan {
     ) -> Result<Vec<Entry>> {
         store.scan_cached(profile, folder, &mut self.visual)
     }
+}
+
+pub(crate) fn read_source(path: &Path) -> Result<(Vec<u8>, String)> {
+    ensure!(
+        fs::symlink_metadata(path)?.is_file(),
+        "Expected a regular file"
+    );
+    let file = fs::File::open(path)?;
+    let meta = file.metadata()?;
+    const MAX: u64 = 64 * 1024 * 1024;
+    ensure!(
+        meta.is_file() && (1..=MAX).contains(&meta.len()),
+        "Empty file or over 64 MiB"
+    );
+    let mut bytes = Vec::new();
+    file.take(MAX + 1).read_to_end(&mut bytes)?;
+    ensure!(
+        bytes.len() as u64 == meta.len() && fs::metadata(path)?.modified()? == meta.modified()?,
+        "File changed during scan"
+    );
+    let hash = hex::encode(Sha256::digest(&bytes));
+    Ok((bytes, hash))
+}
+pub(crate) fn decode_gray(bytes: Vec<u8>) -> Result<image::GrayImage> {
+    let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format()?;
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(12000);
+    limits.max_image_height = Some(12000);
+    limits.max_alloc = Some(128 * 1024 * 1024);
+    reader.limits(limits);
+    let image = reader.decode()?.into_luma8();
+    Ok(image)
 }

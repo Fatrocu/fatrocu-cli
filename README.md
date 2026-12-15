@@ -72,3 +72,9 @@ Extraction benchmark: **NOT RUN (dataset pending)**. Do not enable it until the 
 Run `fatrocu-cli inbox --profile PROFILE_ID /absolute/path/to/inbox` with an existing taxpayer and a local folder outside Git. The top level is scanned once. Symlinks and subfolders are skipped. Empty files, files over 64 MiB, failed image decoding and unreadable sources return issues. PDF and XML are fingerprinted without validating their contents.
 
 The database remembers SHA-256 sightings per profile. A sighting says nothing about posting or approval. copy_of points to the first exact match in this folder. similar_to is a conservative thumbnail check for re-encoded images. It can miss alternate camera angles and mistake changes in tiny text for compression. Keep all sources for human review. JSON output contains local paths. Keep it private. No import, extraction, update check or model request runs for this command.
+
+### Local text preview (development branch)
+
+Inbox shows advisory PNG/JPEG quality scores adapted from Capture. A score below 85 prompts inspection and never blocks import. The score measures image features only. A score of 100 can still accompany incorrect OCR. Full-page scans and photographed pages use different framing checks.
+
+Run `fatrocu-cli ocr /path/to/receipt.jpg` or `fatrocu-cli ocr /path/to/document.pdf --page 2`. Select a regular file outside Git up to 64 MiB. The command returns JSON to stdout and skips profile storage, model calls and update checks. Keep the output private. It uses an existing PDF text layer first. Scanned PDFs need Poppler pdftoppm. Images and rendered pages need Tesseract with Turkish (tur) on PATH. Check with `tesseract --list-langs`. Pages start at 1, up to 50 per PDF. Verify amounts and identifiers manually. No OCR text is posted, imported or approved.

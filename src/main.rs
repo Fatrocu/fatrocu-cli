@@ -25,6 +25,12 @@ struct Cli {
 }
 #[derive(Subcommand)]
 enum Commands {
+    /// Preview one page as plain text locally. No database, model endpoint or approval.
+    Ocr {
+        source: PathBuf,
+        #[arg(long, default_value_t = 1)]
+        page: u32,
+    },
     /// Index a local folder without extraction, uploads or approvals.
     Inbox {
         #[arg(long)]
@@ -215,6 +221,9 @@ fn main() {
 }
 fn run() -> Result<()> {
     let cli = Cli::parse();
+    if let Commands::Ocr { source, page } = &cli.command {
+        return print(&fatrocu_core::ocr::read_page(source, *page, None)?);
+    }
     let root = cli
         .data_dir
         .map(Ok)
@@ -224,6 +233,7 @@ fn run() -> Result<()> {
     }
     let mut store = Store::open(root)?;
     match cli.command {
+        Commands::Ocr { .. } => unreachable!(),
         Commands::Inbox { profile, folder } => print(&store.scan_inbox(&profile, &folder)?)?,
         Commands::Profile { action } => match action {
             Profiles::List => print(&store.profiles()?)?,

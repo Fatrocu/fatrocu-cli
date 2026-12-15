@@ -68,3 +68,18 @@ fn real_pdf_page_renders_for_review() {
     let image = image::open(preview).unwrap();
     assert!(image.width() > 500 && image.height() > 500);
 }
+
+#[test]
+fn local_preview_prefers_text_and_checks_snapshot() {
+    use fatrocu_core::ocr::read_page;
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("sample.pdf");
+    pdf(&path);
+    let result = read_page(&path, 1, None).unwrap();
+    assert_eq!(result.method, "pdf_text");
+    assert!(result.text.contains("SYNTHETIC-Z"));
+    assert!(result.quality.is_none());
+    assert!(read_page(&path, 2, None).is_err());
+    assert!(read_page(&path, 0, None).is_err());
+    assert!(read_page(&path, 1, Some("stale")).is_err());
+}

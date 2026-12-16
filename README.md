@@ -67,3 +67,43 @@ Only approved records can be exported. The saved default format is used when `--
 `fatrocu-cli update` shows the latest published stable GitHub Release and its notes. `update --install` selects this OS/architecture, verifies its published SHA-256 digest and publisher identity, then installs with rollback. Windows requires the signed bundled helper and a confirmed certificate fingerprint in `FATROCU_TRUSTED_PUBLISHER_SHA256`; Linux requires minisign and a confirmed `FATROCU_TRUSTED_MINISIGN_KEY`. Missing trust information causes a refusal, never an unchecked install. See [release packaging](docs/releases.md).
 
 Extraction benchmark: **NOT RUN (dataset pending)**. Do not enable it until the user explicitly confirms readiness and the workspace agent instructions are updated. See [private benchmark format](docs/benchmark.md) and the workspace `benchmarks.md`. Unit and integration tests use synthetic data and do not satisfy the private accuracy gate. No code PR may open until both template gates pass; no PR is merged by this work.
+
+## Local Inbox
+Run `fatrocu-cli inbox --profile PROFILE_ID /absolute/path/to/inbox` with an existing taxpayer and a local folder outside Git. The top level is scanned once. Symlinks and subfolders are skipped. Empty files, files over 64 MiB, failed image decoding and unreadable sources return issues. PDF and XML are fingerprinted without validating their contents.
+
+The database remembers SHA-256 sightings per profile. A sighting says nothing about posting or approval. copy_of points to the first exact match in this folder. similar_to is a conservative thumbnail check for re-encoded images. It can miss alternate camera angles and mistake changes in tiny text for compression. Keep all sources for human review. JSON output contains local paths. Keep it private. No import, extraction, update check or model request runs for this command.
+
+### Local text preview (development branch)
+
+Inbox shows advisory PNG/JPEG quality scores adapted from Capture. A score below 85 prompts inspection and never blocks import. The score measures image features only. A score of 100 can still accompany incorrect OCR. Full-page scans and photographed pages use different framing checks.
+
+Run `fatrocu-cli ocr /path/to/receipt.jpg` or `fatrocu-cli ocr /path/to/document.pdf --page 2`. Select a regular file outside Git up to 64 MiB. The command returns JSON to stdout and skips profile storage, model calls and update checks. Keep the output private. It uses an existing PDF text layer first. Scanned PDFs need Poppler pdftoppm. Images and rendered pages need Tesseract with Turkish (tur) on PATH. Check with `tesseract --list-langs`. Pages start at 1, up to 50 per PDF. The OCR preview uses single-block segmentation (PSM 6). When both paper edges show a consistent tilt, it straightens a temporary copy and sets `deskewed`. The quality score still describes the original. Each unverified entry in `candidates` carries a literal value, a one-based line number and the source line in `text`. Conflicting values, lowercase IDs and amounts without Turkish thousands grouping above 999 are omitted from suggestions. Verify amounts and identifiers manually. No OCR text is posted, imported or approved.
+
+## Local OCR drafts
+
+For images, put Tesseract and Turkish language data on PATH. For single-page PDFs with no text layer install Poppler. Use a data folder and source files outside Git.
+
+```text
+fatrocu-cli inbox --profile <PROFILE_ID> <FOLDER>
+fatrocu-cli process --ocr --kind receipt --profile <PROFILE_ID> <IMAGE>
+fatrocu-cli process --ocr --kind z-report --profile <PROFILE_ID> <IMAGE>
+fatrocu-cli show <DOCUMENT_ID>
+```
+
+This mode skips the endpoint and does not auto-approve. It keeps original files with the review record, checks exact duplicates per profile and marks suggestions for review. Use YYYY-MM-DD in saved dates. Aggregate VAT evidence does not create rate-specific rows. Compare the source before confirming amounts and entering the tax breakdown. OCR evidence stays in the review record and is stripped from exported JSON.
+
+The optional second read uses an absolute `FATROCU_RAPID_DIR` containing `latin.onnx` and an isolated Python 3.12 runtime at `python/python.exe` on Windows or `python/bin/python` on Linux. Install `rapidocr-onnxruntime==1.4.4` in that runtime. Use [RapidAI Latin PP-OCRv3](https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.10.0/onnx/PP-OCRv4/rec/latin_PP-OCRv3_rec_mobile.onnx) with SHA-256 `e9d7a33667e8aaa702862975186adf2012e3f390cc0f9422865957125f8071cf`. The Windows OCR pilot includes setup for both engines. No model download happens during OCR.
+
+Inspect `second_pass` in the preview or `document.ocr` in a draft. A missing or failed helper leaves first-pass suggestions available. A region is eligible when a label is located and its value is absent or low-confidence. Valid second readings need a score of at least 0.97. Conflicting suggestions are withheld for review. Human verification is required even if both engines agree.
+
+### Repeating the synthetic comparison
+
+Use the sibling Sahtekar checkout with its requirements and fonts installed. Set the local rapid runtime as above, make the Turkish Tesseract executable available, and keep the OS temporary directory outside Git. Run the following from the CLI checkout.
+
+```text
+python scripts/benchmark-ocr.py target/release/fatrocu-cli --seed 42 --workers 2
+```
+
+This generates a temporary synthetic set, checks source hashes and compares the same CLI executable with and without the second engine. It counts exact field suggestions, conflicts, blank fields and elapsed time. It fails on a missing second pass, a drop in correct fields or an increase in errors. Worker counts affect elapsed time. The separate private extraction benchmark in docs/benchmark.md remains on hold.
+
+For uneven lighting the first pass uses adaptive thresholding. A quality score below 85 leaves draft fields blank for manual entry, while the preview still shows any readings. A high image score never authorizes an export.

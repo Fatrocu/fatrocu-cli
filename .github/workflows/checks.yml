@@ -17,6 +17,7 @@ jobs:
         with:
           components: rustfmt, clippy
       - run: cargo fmt --check
+      - run: python -B scripts/test_rapid.py
       - run: cargo test --locked --all-targets
       - run: cargo clippy --locked --all-targets -- -D warnings
       - name: Private accuracy gate remains local

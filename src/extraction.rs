@@ -17,9 +17,12 @@ pub fn run_helper(command: &mut Command) -> Result<()> {
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
-    let mut child = command.spawn().context(
-        "Cannot start document helper; install Poppler and add its bin directory to PATH",
-    )?;
+    let mut child = command.spawn().with_context(|| {
+        format!(
+            "Cannot start {:?}. Check installation and PATH",
+            command.get_program()
+        )
+    })?;
     let start = Instant::now();
     loop {
         if let Some(status) = child.try_wait()? {

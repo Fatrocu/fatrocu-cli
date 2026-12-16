@@ -9,6 +9,7 @@ use uuid::Uuid;
 #[serde(rename_all = "snake_case")]
 pub enum DocumentKind {
     EArchive,
+    Receipt,
     ZReport,
     Utts,
 }
@@ -178,6 +179,8 @@ pub struct Document {
     pub accepted_missing: BTreeSet<String>,
     pub extraction_method: String,
     pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ocr: Option<crate::ocr::Review>,
     pub approved_at: Option<String>,
 }
 impl Document {
@@ -203,6 +206,7 @@ impl Document {
             accepted_missing: BTreeSet::new(),
             extraction_method: "manual".into(),
             model: None,
+            ocr: None,
             approved_at: None,
         }
     }
@@ -260,6 +264,19 @@ impl Document {
         for (key, field) in &self.fields {
             if field.source.as_ref().is_some_and(|s| !s.valid()) {
                 issues.push(Issue::invalid(key, "Invalid source coordinates"));
+            }
+        }
+        if let Some(ocr) = &self.ocr {
+            for conflict in &ocr.conflicts {
+                if self.fields.contains_key(&conflict.field)
+                    && self.value(&conflict.field).trim().is_empty()
+                {
+                    issues.retain(|i| i.path != conflict.field);
+                    issues.push(Issue::invalid(
+                        &conflict.field,
+                        "Conflicting OCR readings. Check the original and enter the correct value.",
+                    ));
+                }
             }
         }
         if self.taxes.is_empty() {
@@ -444,6 +461,7 @@ pub fn validate_review_edit(original: &Document, edited: &Document) -> Result<()
             && edited.schema_version == original.schema_version
             && edited.created_at == original.created_at
             && edited.extraction_method == original.extraction_method
+            && edited.ocr == original.ocr
             && edited.model == original.model,
         "Review cannot change source identity or extraction provenance"
     );

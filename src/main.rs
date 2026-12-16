@@ -25,6 +25,18 @@ struct Cli {
 }
 #[derive(Subcommand)]
 enum Commands {
+    /// Preview one page as plain text locally. No database, model endpoint or approval.
+    Ocr {
+        source: PathBuf,
+        #[arg(long, default_value_t = 1)]
+        page: u32,
+    },
+    /// Index a local folder without extraction, uploads or approvals.
+    Inbox {
+        #[arg(long)]
+        profile: String,
+        folder: PathBuf,
+    },
     /// Manage taxpayer profiles. Select a profile explicitly for every import.
     Profile {
         #[command(subcommand)]
@@ -41,8 +53,11 @@ enum Commands {
         files: Vec<PathBuf>,
         #[arg(long)]
         profile: String,
-        #[arg(long, default_value = "e_archive")]
-        template: String,
+        #[arg(long)]
+        template: Option<String>,
+        /// Create local review drafts from images and single-page PDFs. Never call the endpoint.
+        #[arg(long,conflicts_with_all=["endpoint","model","allow_remote_document_transfer","no_model"])]
+        ocr: bool,
         #[arg(long, value_enum, default_value = "e-archive")]
         kind: DocumentKind,
         #[arg(long)]
@@ -209,13 +224,23 @@ fn main() {
 }
 fn run() -> Result<()> {
     let cli = Cli::parse();
+    if let Commands::Ocr { source, page } = &cli.command {
+        return print(&fatrocu_core::ocr::read_page(source, *page, None)?);
+    }
     let root = cli
         .data_dir
         .map(Ok)
         .unwrap_or_else(storage::default_data_dir)?;
-    startup(root.clone());
+    if !matches!(
+        cli.command,
+        Commands::Inbox { .. } | Commands::Process { ocr: true, .. }
+    ) {
+        startup(root.clone());
+    }
     let mut store = Store::open(root)?;
     match cli.command {
+        Commands::Ocr { .. } => unreachable!(),
+        Commands::Inbox { profile, folder } => print(&store.scan_inbox(&profile, &folder)?)?,
         Commands::Profile { action } => match action {
             Profiles::List => print(&store.profiles()?)?,
             Profiles::Add { name, tax_id } => {
@@ -248,10 +273,17 @@ fn run() -> Result<()> {
             model,
             allow_remote_document_transfer,
             no_model,
+            ocr,
             no_merge_taxes,
         } => {
             let profile = store.profile(&profile)?;
-            let template = store.template(&template)?;
+            let template = store.template(template.as_deref().unwrap_or(
+                if kind == DocumentKind::EArchive {
+                    "e_archive"
+                } else {
+                    "okc"
+                },
+            ))?;
             let mut connection = store.settings()?.endpoint;
             if let Some(url) = endpoint {
                 connection.url = url;
@@ -259,23 +291,27 @@ fn run() -> Result<()> {
             if let Some(model) = model {
                 connection.model = model;
             }
-            if connection.is_remote() && !no_model {
+            if connection.is_remote() && !no_model && !ocr {
                 eprintln!("{}", connection.disclosure());
                 connection.authorize(allow_remote_document_transfer)?;
             }
             let mut result = vec![];
             let mut failed = false;
             for file in files {
-                match extraction::extract(
-                    &file,
-                    &profile,
-                    &template,
-                    kind,
-                    &connection,
-                    allow_remote_document_transfer,
-                    !no_model,
-                )
-                .and_then(|mut d| {
+                let draft = if ocr {
+                    fatrocu_core::ocr::draft(&file, &profile, &template, kind, None)
+                } else {
+                    extraction::extract(
+                        &file,
+                        &profile,
+                        &template,
+                        kind,
+                        &connection,
+                        allow_remote_document_transfer,
+                        !no_model,
+                    )
+                };
+                match draft.and_then(|mut d| {
                     d.merge_taxes = !no_merge_taxes;
                     store.import(&file, d)
                 }) {

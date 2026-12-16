@@ -6,6 +6,7 @@ fn pdf(path: &std::path::Path) {
         "Seller tax ID: 1234567890",
         "Seller name: Synthetic Seller",
         "Gross total: 120.00",
+        "TOPLAM 120,00 TL",
         "Tax: VAT;20;100;20",
     ];
     let mut stream = String::from("BT /F1 12 Tf 50 780 Td 16 TL ");
@@ -67,4 +68,75 @@ fn real_pdf_page_renders_for_review() {
     extraction::render_page(&source, 1, &preview).unwrap();
     let image = image::open(preview).unwrap();
     assert!(image.width() > 500 && image.height() > 500);
+}
+
+#[test]
+fn local_preview_prefers_text_and_checks_snapshot() {
+    use fatrocu_core::ocr::read_page;
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("sample.pdf");
+    pdf(&path);
+    let result = read_page(&path, 1, None).unwrap();
+    assert_eq!(result.method, "pdf_text");
+    assert!(result.text.contains("SYNTHETIC-Z"));
+    assert!(result.quality.is_none());
+    assert!(
+        result
+            .review
+            .candidates
+            .iter()
+            .any(|c| c.field == "gross_total" && c.value == "120,00")
+    );
+    assert!(read_page(&path, 2, None).is_err());
+    assert!(read_page(&path, 0, None).is_err());
+    assert!(read_page(&path, 1, Some("stale")).is_err());
+}
+
+#[test]
+fn local_drafts_are_unverified_retained_and_deduplicated_per_profile() {
+    use fatrocu_core::{ocr, storage::Store};
+    let temp = tempfile::tempdir().unwrap();
+    let file = temp.path().join("example.pdf");
+    pdf(&file);
+    let root = temp.path().join("data");
+    let store = Store::open(&root).unwrap();
+    let profile = Profile::new("Example".into(), "1234567890".into()).unwrap();
+    store.save_profile(&profile).unwrap();
+    let template = store.template("okc").unwrap();
+    let create = |p| ocr::draft(&file, p, &template, DocumentKind::Receipt, None).unwrap();
+    let d = store.import(&file, create(&profile)).unwrap();
+    assert_eq!(d.value("gross_total"), "120,00");
+    assert!(d.fields["gross_total"].needs_review);
+    assert!(d.taxes.is_empty() && d.model.is_none());
+    assert!(store.import(&file, create(&profile)).is_err());
+    let other = Profile::new("Other".into(), "9876543210".into()).unwrap();
+    store.save_profile(&other).unwrap();
+    store.import(&file, create(&other)).unwrap();
+    drop(store);
+    let store = Store::open(&root).unwrap();
+    let mut saved = store.document(&d.id).unwrap();
+    assert_eq!(saved.ocr, d.ocr);
+    assert!(store.review_and_approve(saved.clone(), &[]).is_err());
+    assert_eq!(store.document(&saved.id).unwrap(), saved);
+    saved.set("seller_name", Some("Corrected".into()));
+    store.review(&mut saved).unwrap();
+    let ack: Vec<_> = saved.issues().into_iter().map(|i| i.path).collect();
+    let mut invalid = saved.clone();
+    invalid.ocr = None;
+    assert!(store.review(&mut invalid).is_err());
+    store.review_and_approve(saved.clone(), &ack).unwrap();
+    let approved = store.document(&d.id).unwrap();
+    assert_eq!(approved.status, ReviewStatus::Approved);
+    assert_eq!(approved.revision, saved.revision + 1);
+
+    assert!(
+        ocr::draft(
+            &file,
+            &profile,
+            &template,
+            DocumentKind::Receipt,
+            Some("changed")
+        )
+        .is_err()
+    );
 }

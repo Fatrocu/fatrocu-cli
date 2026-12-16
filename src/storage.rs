@@ -35,7 +35,7 @@ pub fn default_data_dir() -> Result<PathBuf> {
 }
 pub struct Store {
     pub root: PathBuf,
-    db: Connection,
+    pub(crate) db: Connection,
 }
 /// Keep source data and generated financial records out of every Git checkout.
 pub fn outside_repository(path: &Path) -> Result<()> {
@@ -232,6 +232,13 @@ impl Store {
             .to_string_lossy()
             .into();
         d.source_sha256 = hex::encode(Sha256::digest(&bytes));
+        if d.ocr.is_some() {
+            let exists:bool=self.db.query_row("SELECT EXISTS(SELECT 1 FROM documents WHERE profile_id=?1 AND json_extract(json,'$.source_sha256')=?2)", params![d.profile_id,d.source_sha256], |r|r.get(0))?;
+            ensure!(
+                !exists,
+                "This exact file was already imported for this taxpayer. Check Review and Approved."
+            );
+        }
         d.revision = 1;
         let name = format!("{}.{}", d.id, extension);
         let dest = self.root.join("sources").join(&name);
@@ -275,7 +282,7 @@ impl Store {
         d.revision = next.revision;
         Ok(())
     }
-    pub fn review(&self, d: &mut Document) -> Result<()> {
+    fn validate_edit(&self, d: &mut Document) -> Result<()> {
         let old = self.document(&d.id)?;
         validate_review_edit(&old, d)?;
         ensure!(
@@ -284,7 +291,17 @@ impl Store {
         );
         d.accepted_missing.clear();
         d.direction(&self.profile(&d.profile_id)?);
+        Ok(())
+    }
+    pub fn review(&self, d: &mut Document) -> Result<()> {
+        self.validate_edit(d)?;
         self.save(d)
+    }
+    /// Keep edits and approval in one revision. A failed approval must leave the editor current.
+    pub fn review_and_approve(&self, mut d: Document, ack: &[String]) -> Result<()> {
+        self.validate_edit(&mut d)?;
+        d.approve(ack)?;
+        self.save(&mut d)
     }
     pub fn approve(&self, id: &str, revision: u64, ack: &[String]) -> Result<Document> {
         let mut d = self.document(id)?;

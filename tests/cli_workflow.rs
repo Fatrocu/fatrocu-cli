@@ -124,3 +124,27 @@ fn benchmark_stays_disabled_without_readiness() {
     assert!(String::from_utf8_lossy(&out.stderr).contains("Benchmark is on hold"));
     assert!(!temp.path().join("report.json").exists());
 }
+
+#[test]
+fn detection_requires_local_ocr_and_excludes_manual_type() {
+    let dir = tempfile::tempdir().unwrap();
+    for flags in [
+        &[][..],
+        &["--ocr", "--kind", "receipt"],
+        &["--ocr", "--allow-remote-document-transfer"],
+    ] {
+        let mut args = vec!["process", "--profile", "demo", "--detect-okc", "sample.png"];
+        args.extend_from_slice(flags);
+        assert_eq!(cli(dir.path(), &args).status.code(), Some(2));
+    }
+}
+
+#[test]
+#[ignore = "Set FATROCU_TEST_CROP to a cropped synthetic receipt and install Turkish OCR"]
+fn unsafe_image_has_no_detected_kind() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = std::env::var("FATROCU_TEST_CROP").unwrap();
+    let preview = json(dir.path(), &["ocr", &input]);
+    assert!(preview["image_warning"].is_string());
+    assert!(preview["detected_kind"].is_null());
+}

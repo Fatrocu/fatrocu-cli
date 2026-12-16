@@ -27,6 +27,18 @@ fatrocu-cli process --ocr --kind receipt --profile PROFILE_ID ./Inbox/receipt-00
 
 Use `--kind z-report` for a daily closing report. Review the source and printed VAT breakdown before approving a record. See [local OCR setup](#local-ocr-drafts) for the optional second pass. The examples above do not use a model server.
 
+## Mixed OKC batches (development build)
+
+```sh
+fatrocu-cli process --ocr --detect-okc --profile PROFILE_ID receipt.png closing.jpg
+```
+
+Each image or single-page PDF gets its own type. The supported types are receipt, Z report and fuel slip. An unclear type or poor image produces a per-file error. Successful drafts remain available even when the batch returns a nonzero exit code. Retry only the affected files with a better image or an explicit `--kind` instead of `--detect-okc`.
+
+The OCR preview and stored OCR evidence can include `detected_kind` and a per-candidate `confidence` from 0 to 100. This is the original Tesseract token score or RapidOCR recognition score, rounded to an integer. Scores from different engines have different scales. Missing scores are omitted, including PDF text without OCR. Always check the printed value. A corrected value retains its original evidence.
+
+Local OCR never calls a model endpoint. For a separate model-assisted import, choose the type explicitly, omit `--ocr`, and review the endpoint disclosure before authorizing any remote transfer.
+
 ## Build and test
 
 ```text

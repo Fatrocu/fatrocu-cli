@@ -7,6 +7,9 @@ use std::collections::BTreeMap;
 pub struct Candidate {
     pub field: String,
     pub second_read: bool,
+    /// Recognition engine score for the literal value, not a correctness probability.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub confidence: Option<u8>,
     pub value: String,
     pub line: usize,
     pub evidence: String,
@@ -77,6 +80,7 @@ pub fn suggest(text: &str) -> Vec<Candidate> {
                 Candidate {
                     field: "tax_total".into(),
                     second_read: false,
+                    confidence: None,
                     value: tax.into(),
                     line: i + 1,
                     evidence: line.into(),
@@ -102,6 +106,7 @@ pub fn suggest(text: &str) -> Vec<Candidate> {
                     Some(Candidate {
                         field: field.into(),
                         second_read: false,
+                        confidence: None,
                         value: value.into(),
                         line: i + 1,
                         evidence: line.into(),
@@ -167,6 +172,41 @@ pub fn suggest(text: &str) -> Vec<Candidate> {
         fields.insert("tax_total", Some(breakdowns.remove(0).1));
     }
     fields.into_values().flatten().collect()
+}
+
+// A footer such as "EKÜ NO 0001 Z NO 0427" occurs on ordinary receipts too.
+pub(crate) fn detect_kind(text: &str) -> Option<crate::model::DocumentKind> {
+    use crate::model::DocumentKind::*;
+    let mut receipt = false;
+    let mut report = false;
+    let mut fuel = false;
+    for line in text.lines() {
+        let upper = line
+            .replace(['ı', 'İ'], "I")
+            .to_uppercase()
+            .replace('Ş', "S");
+        let words: Vec<_> = upper
+            .split_whitespace()
+            .map(|w| w.trim_end_matches(':'))
+            .collect();
+        match words.as_slice() {
+            ["Z", "RAPORU", ..] | ["GÜNLÜK", "Z", "RAPORU", ..] | ["GUNLUK", "Z", "RAPORU", ..] => {
+                report = true
+            }
+            ["SATIS", "FISI"] | ["PERAKENDE", "SATIS"] | ["PERAKENDE", "SATIS", "FISI"] => {
+                receipt = true
+            }
+            ["FIS", "NO", n, ..] if identifier(n) => receipt = true,
+            _ => {}
+        }
+        fuel |= words.contains(&"UTTS") || words.contains(&"AKARYAKIT");
+    }
+    match (report, receipt, fuel) {
+        (true, false, false) => Some(ZReport),
+        (false, true, false) => Some(Receipt),
+        (false, true, true) => Some(Utts),
+        _ => None,
+    }
 }
 
 #[cfg(test)]

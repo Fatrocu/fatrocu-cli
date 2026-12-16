@@ -23,6 +23,8 @@ pub struct Conflict {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Review {
     pub candidates: Vec<Candidate>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detected_kind: Option<crate::model::DocumentKind>,
     pub conflicts: Vec<Conflict>,
     pub second_pass: String,
     pub regions: usize,
@@ -63,6 +65,7 @@ impl Review {
     pub fn first(text: &str) -> Self {
         Self {
             candidates: crate::ocr_fields::suggest(text),
+            detected_kind: crate::ocr_fields::detect_kind(text),
             conflicts: vec![],
             second_pass: "not_applicable".into(),
             regions: 0,
@@ -121,6 +124,7 @@ impl Review {
                     line: line + 1,
                     evidence: evidence.trim().into(),
                     second_read: true,
+                    confidence: Some((item.score * 100.).round() as u8),
                 });
             }
         }
@@ -202,5 +206,6 @@ mod tests {
         assert_eq!(r.candidates[0].line, 3);
         assert_eq!(r.candidates[0].value, "2,00");
         assert!(r.candidates[0].second_read);
+        assert_eq!(r.candidates[0].confidence, Some(99));
     }
 }

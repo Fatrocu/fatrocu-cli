@@ -532,3 +532,59 @@ fn a_disagreement_requires_a_value_even_with_a_missing_field_acknowledgment() {
     d.set("gross_total", Some("75,00".into()));
     d.approve(&[]).unwrap();
 }
+
+#[test]
+fn verified_backup_restore_rejects_damaged_or_unrelated_sources() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = |name: &str| dir.path().join(name);
+    let store = Store::open(path("data")).unwrap();
+    store.save_profile(&profile()).unwrap();
+    let input = path("original.txt");
+    std::fs::write(&input, "synthetic source").unwrap();
+    let doc = store.import(&input, complete()).unwrap();
+    let doc = store.approve(&doc.id, 1, &[]).unwrap();
+    std::fs::write(path("data/sources/unrelated.txt"), "unrelated").unwrap();
+    let backup = path("backup");
+    store.backup(&backup).unwrap();
+    assert!(!path("backup/sources/unrelated.txt").exists());
+    let dest = path("restored");
+    Store::restore(&backup, &dest).unwrap();
+    assert!(Store::restore(&backup, &dest).is_err());
+    let copy = Store::open(&dest).unwrap();
+    assert_eq!(copy.document(&doc.id).unwrap(), doc);
+    let file = copy.source(&doc.id).unwrap();
+    let original = path("backup/sources").join(file.file_name().unwrap());
+    std::fs::write(&original, "changed").unwrap();
+    assert!(Store::restore(&backup, &path("bad")).is_err());
+    assert!(!path("bad").exists());
+    std::fs::remove_file(&original).unwrap();
+    assert!(Store::restore(&backup, &path("bad")).is_err());
+    assert_eq!(std::fs::read_to_string(file).unwrap(), "synthetic source");
+    let db = rusqlite::Connection::open(path("backup/fatrocu.sqlite3")).unwrap();
+    db.pragma_update(None, "user_version", 999).unwrap();
+    assert!(
+        Store::restore(&backup, &path("bad"))
+            .unwrap_err()
+            .to_string()
+            .contains("schema")
+    );
+}
+
+#[test]
+fn interrupted_source_commit_can_retry_exactly_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = Store::open(dir.path()).unwrap();
+    s.save_profile(&profile()).unwrap();
+    let d = complete();
+    let path = dir.path().join("file.txt");
+    let retained = dir.path().join("sources").join(format!("{}.txt", d.id));
+    std::fs::write(&path, "v1").unwrap();
+    std::fs::write(&retained, "v2").unwrap();
+    assert!(s.import(&path, d.clone()).is_err());
+    assert_eq!(std::fs::read_to_string(&retained).unwrap(), "v2");
+    std::fs::write(&path, "v2").unwrap();
+    s.import(&path, d.clone()).unwrap();
+    assert!(s.import(&path, d).is_err());
+    assert_eq!(s.documents().unwrap().len(), 1);
+    assert!(retained.exists());
+}

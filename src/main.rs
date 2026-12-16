@@ -163,6 +163,11 @@ enum Commands {
         #[command(subcommand)]
         action: SettingAction,
     },
+    /// Verify and restore a trusted backup into a new directory.
+    Restore {
+        backup: PathBuf,
+        destination: PathBuf,
+    },
     Backup {
         destination: PathBuf,
     },
@@ -259,13 +264,21 @@ fn run() -> Result<()> {
     if let Commands::Ocr { source, page } = &cli.command {
         return print(&fatrocu_core::ocr::read_page(source, *page, None)?);
     }
+    if let Commands::Restore {
+        backup,
+        destination,
+    } = &cli.command
+    {
+        return Store::restore(backup, destination);
+    }
     let root = cli
         .data_dir
         .map(Ok)
         .unwrap_or_else(storage::default_data_dir)?;
     if !matches!(
         cli.command,
-        Commands::Agent { .. }
+        Commands::Backup { .. }
+            | Commands::Agent { .. }
             | Commands::Reconcile { .. }
             | Commands::Inbox { .. }
             | Commands::Process { ocr: true, .. }
@@ -274,7 +287,7 @@ fn run() -> Result<()> {
     }
     let mut store = Store::open(root)?;
     match cli.command {
-        Commands::Ocr { .. } => unreachable!(),
+        Commands::Restore { .. } | Commands::Ocr { .. } => unreachable!(),
         Commands::Agent {
             profile,
             month,

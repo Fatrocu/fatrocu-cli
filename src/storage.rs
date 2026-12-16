@@ -33,6 +33,25 @@ pub fn default_data_dir() -> Result<PathBuf> {
         .data_local_dir()
         .to_owned())
 }
+pub fn source_digest(path: &Path) -> Result<String> {
+    use std::io::Read;
+    let meta = path.symlink_metadata()?;
+    ensure!(
+        meta.is_file() && (1..=100 * 1024 * 1024).contains(&meta.len()),
+        "Expected a regular source between 1 byte and 100 MiB"
+    );
+    let mut hash = Sha256::new();
+    let n = std::io::copy(
+        &mut std::fs::File::open(path)?.take(meta.len() + 1),
+        &mut hash,
+    )?;
+    ensure!(
+        n == meta.len() && path.metadata()?.modified()? == meta.modified()?,
+        "Source changed during scan"
+    );
+    Ok(hex::encode(hash.finalize()))
+}
+
 pub struct Store {
     pub root: PathBuf,
     pub(crate) db: Connection,
@@ -181,7 +200,8 @@ impl Store {
                     r.get(0)
                 })?;
         ensure!(
-            Path::new(&s).components().count() == 1 && !Path::new(&s).is_absolute(),
+            Path::new(&s).file_name().and_then(|n| n.to_str()) == Some(s.as_str())
+                && !s.contains(['\\', ':']),
             "Invalid stored source path"
         );
         Ok(self.root.join("sources").join(s))
@@ -254,12 +274,23 @@ impl Store {
         let name = format!("{}.{}", d.id, extension);
         let dest = self.root.join("sources").join(&name);
         use std::io::Write;
-        let mut file = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&dest)?;
-        file.write_all(&bytes)?;
-        file.sync_all()?;
+        // A crash can leave a complete source just before the SQLite insert.
+        let reuse = dest.try_exists()?;
+        if reuse {
+            ensure!(
+                !self
+                    .db
+                    .prepare("SELECT 1 FROM documents WHERE id=?1 OR source=?2")?
+                    .exists(params![d.id, name])?
+                    && source_digest(&dest)? == d.source_sha256,
+                "Conflicting retained source"
+            );
+        } else {
+            let mut file = tempfile::NamedTempFile::new_in(self.root.join("sources"))?;
+            file.write_all(&bytes)?;
+            file.as_file().sync_all()?;
+            file.persist_noclobber(&dest)?;
+        }
         if let Err(err) = self.db.execute(
             "INSERT INTO documents VALUES (?1,?2,?3,?4,?5)",
             params![
@@ -270,7 +301,9 @@ impl Store {
                 name
             ],
         ) {
-            let _ = std::fs::remove_file(dest);
+            if !reuse {
+                let _ = std::fs::remove_file(dest);
+            }
             return Err(err.into());
         }
         Ok(d)
@@ -403,17 +436,86 @@ impl Store {
     }
     pub fn backup(&self, destination: &Path) -> Result<()> {
         let _source_lock = self.source_lock()?;
-        outside_repository(destination)?;
-        ensure!(!destination.exists(), "Backup destination must not exist");
-        std::fs::create_dir_all(destination.join("sources"))?;
-        self.db
-            .backup("main", destination.join("fatrocu.sqlite3"), None)?;
-        for e in std::fs::read_dir(self.root.join("sources"))? {
-            let e = e?;
-            if e.file_type()?.is_file() {
-                std::fs::copy(e.path(), destination.join("sources").join(e.file_name()))?;
-            }
+        self.copy_verified(destination)
+    }
+
+    /// Restore a trusted local backup without opening or migrating the live workspace.
+    pub fn restore(backup: &Path, destination: &Path) -> Result<()> {
+        outside_repository(backup)?;
+        let path = backup.join("fatrocu.sqlite3");
+        ensure!(
+            path.symlink_metadata()?.is_file(),
+            "Invalid backup database"
+        );
+        let db = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        Self {
+            root: backup.to_owned(),
+            db,
         }
+        .copy_verified(destination)
+    }
+
+    fn copy_verified(&self, destination: &Path) -> Result<()> {
+        use std::fs;
+        outside_repository(destination)?;
+        ensure!(
+            !destination.try_exists()?,
+            "Backup or restore destination must not exist"
+        );
+        ensure!(
+            self.root.join("sources").symlink_metadata()?.is_dir(),
+            "Invalid sources directory"
+        );
+        let parent = destination.parent().context("Invalid destination")?;
+        fs::create_dir_all(parent)?;
+        outside_repository(destination)?;
+        let staging = tempfile::tempdir_in(parent)?;
+        let sources = staging.path().join("sources");
+        fs::create_dir(&sources)?;
+        let path = staging.path().join("fatrocu.sqlite3");
+        self.db.backup("main", &path, None)?;
+        let snapshot = Self {
+            root: self.root.clone(),
+            db: Connection::open(&path)?,
+        };
+        ensure!(
+            snapshot
+                .db
+                .pragma_query_value(None, "user_version", |r| r.get::<_, u32>(0))?
+                == crate::SCHEMA_VERSION,
+            "Unsupported backup schema"
+        );
+        ensure!(
+            snapshot
+                .db
+                .query_row("PRAGMA integrity_check", [], |r| r.get::<_, String>(0))?
+                == "ok"
+                && !snapshot
+                    .db
+                    .prepare("PRAGMA foreign_key_check")?
+                    .exists([])?,
+            "Invalid backup database"
+        );
+        snapshot.profiles()?;
+        snapshot.templates()?;
+        snapshot.settings()?;
+        for d in snapshot.documents()? {
+            let source = snapshot.source(&d.id)?;
+            let meta = source.symlink_metadata()?;
+            ensure!(
+                meta.is_file() && (1..=100 * 1024 * 1024).contains(&meta.len()),
+                "Invalid backup source"
+            );
+            let target = sources.join(source.file_name().context("Missing filename")?);
+            fs::copy(source, &target)?;
+            ensure!(
+                source_digest(&target)? == d.source_sha256,
+                "Backup source checksum mismatch"
+            );
+        }
+        drop(snapshot);
+        ensure!(!destination.try_exists()?, "Destination already exists");
+        fs::rename(staging.path(), destination)?;
         Ok(())
     }
     fn read_all<T: serde::de::DeserializeOwned>(&self, sql: &str) -> Result<Vec<T>> {

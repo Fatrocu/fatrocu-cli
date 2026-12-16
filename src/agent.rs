@@ -175,6 +175,10 @@ fn plan(req: &Request, endpoint: Option<(&Endpoint, bool)>, ledger: bool) -> Res
         allowed.push(DraftClientMessage);
     }
     let task = normalize(&req.task);
+    ensure!(
+        !task.contains("n't") && !task.contains("n’t"),
+        "Unsupported task"
+    );
     let months = [
         "ocak",
         "subat",
@@ -202,10 +206,36 @@ fn plan(req: &Request, endpoint: Option<(&Endpoint, bool)>, ledger: bool) -> Res
         "december",
     ];
     for word in task.split(|c: char| !c.is_alphanumeric()) {
+        if word.len() == 4 && word.bytes().all(|b| b.is_ascii_digit()) && word.starts_with("20") {
+            ensure!(word == &req.month[..4], "Check task period");
+        }
         ensure!(
             !matches!(
                 word,
-                "sil" | "gonder" | "onayla" | "delete" | "approve" | "post" | "export" | "send"
+                "sil"
+                    | "gonder"
+                    | "onayla"
+                    | "delete"
+                    | "approve"
+                    | "post"
+                    | "export"
+                    | "send"
+                    | "not"
+                    | "never"
+                    | "without"
+                    | "except"
+                    | "haric"
+                    | "yapma"
+                    | "hazirlama"
+                    | "olusturma"
+                    | "gonderme"
+                    | "silme"
+                    | "listeleme"
+                    | "dont"
+                    | "skip"
+                    | "exclude"
+                    | "gonderin"
+                    | "onaylayin"
             ),
             "Unsupported task"
         );
@@ -216,7 +246,7 @@ fn plan(req: &Request, endpoint: Option<(&Endpoint, bool)>, ledger: bool) -> Res
             );
         }
     }
-    for word in task.split_whitespace() {
+    for word in task.split(|c: char| !c.is_ascii_digit() && c != '-') {
         let token = word.trim_matches(|c: char| !c.is_ascii_digit());
         if token.len() >= 7
             && token.as_bytes()[4] == b'-'

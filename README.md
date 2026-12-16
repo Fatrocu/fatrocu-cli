@@ -2,7 +2,7 @@
 
 Inspect Turkish receipts and Z reports from a terminal. The CLI and [Fatrocu Desktop](https://github.com/Fatrocu/Fatrocu) share the same Rust core, local store and approval rules.
 
-[Download 3.1.0](https://github.com/Fatrocu/fatrocu-cli/releases/tag/3.1.0) · [CLI guide](https://fatrocu.github.io/fatrocu-docs/cli/) · [Watch the 18-second demo](https://fatrocu.github.io/fatrocu-docs/cli/#demo) · [Release notes](docs/releases/3.1.0.md)
+[Download 3.1.1](https://github.com/Fatrocu/fatrocu-cli/releases/tag/3.1.1) · [CLI guide](https://fatrocu.github.io/fatrocu-docs/cli/) · [Watch the 18-second demo](https://fatrocu.github.io/fatrocu-docs/cli/#demo) · [Release notes](docs/releases/3.1.1.md)
 
 [![A synthetic receipt number read two ways, held for review](https://fatrocu.github.io/fatrocu-docs/media/cli.webp)](https://fatrocu.github.io/fatrocu-docs/cli/#demo)
 
@@ -70,7 +70,14 @@ PDF text extraction is implemented in Rust. PDF page previews and scanned-PDF in
 
 ## Optional model-assisted workflow
 
-Start the model with `fatrocu-server setup`, then `fatrocu-server start` on subsequent launches. The default endpoint is `http://127.0.0.1:1842/v1`; the single text/vision model is `unsloth/Qwen3.5-4B-GGUF:UD-Q4_K_XL`.
+Start an OpenAI-compatible model in your own runtime. Use its loopback URL and exact model ID. Existing settings are preserved. For example, replace MODEL_ID and the port below.
+
+```sh
+fatrocu-cli settings set --protocol open-ai-compatible --endpoint http://127.0.0.1:8080/v1 --model MODEL_ID --api-key-env ""
+fatrocu-cli connection-check
+```
+
+The check queries `/models`. Model tasks use `/chat/completions`. Image inputs require vision support. Keep credentials in environment variables.
 
 ```text
 fatrocu-cli profile add --name "Client legal name" --tax-id <VKN_OR_TCKN>

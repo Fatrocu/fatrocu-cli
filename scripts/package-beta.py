@@ -17,7 +17,7 @@ def revision(root):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--product", choices=("cli", "desktop", "server"), required=True)
+    parser.add_argument("--product", choices=("cli",), required=True)
     parser.add_argument("--root", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--stable-cli", action="store_true")
@@ -25,8 +25,8 @@ def main():
     root = args.root.resolve()
     version = tomllib.loads((root / "Cargo.toml").read_text())["package"]["version"]
     if args.stable_cli:
-        if args.product != "cli" or version != "3.1.0":
-            parser.error("Expected CLI 3.1.0")
+        if args.product != "cli" or version != "3.1.1":
+            parser.error("Expected CLI 3.1.1")
     elif "-beta." not in version:
         parser.error("This tool only packages explicitly versioned beta previews")
     system = platform.system().lower()
@@ -34,12 +34,8 @@ def main():
         parser.error("Only Windows and Linux are supported")
     if platform.machine().lower() not in ("amd64", "x86_64"):
         parser.error("Only x86_64 beta binaries have been validated")
-    if args.product == "desktop" and system != "windows":
-        parser.error("The desktop is Windows-only")
     suffix = ".exe" if system == "windows" else ""
-    stem = {"cli": "fatrocu-cli", "desktop": "fatrocu-desktop",
-            "server": "fatrocu-server"}[args.product]
-    binary = "fatrocu" if args.product == "desktop" else stem
+    stem = binary = "fatrocu-cli"
     files = [(root / "target/release" / (binary + suffix), binary + suffix),
              (root / "README.md", "README.md"),
              (root / "LICENSE", "LICENSE"),
@@ -50,30 +46,10 @@ def main():
              "extraction_benchmark": "NOT RUN (dataset pending)"}
     if args.product == "cli" and system == "windows":
         files.append((root / "target/release/fatrocu-updater.exe", "fatrocu-updater.exe"))
-    if args.product == "desktop":
-        files.extend([
-            (root.parent / "fatrocu-cli/target/release/fatrocu-updater.exe",
-             "fatrocu-updater.exe"),
-            (root.parent / "fatrocu-server/target/release/fatrocu-server.exe",
-             "fatrocu-server.exe"),
-        ])
-    for dependency in ("core", "server"):
-        pin = root / f"{dependency}-revision.txt"
-        if pin.exists():
-            dependency_root = root.parent / ("fatrocu-cli" if dependency == "core"
-                                             else "fatrocu-server")
-            expected = pin.read_text().strip()
-            actual = revision(dependency_root)
-            if actual != expected:
-                parser.error(f"{dependency} checkout does not match its pinned revision")
-            build[f"{dependency}_commit"] = actual
     for source, _ in files:
         if not source.is_file() or source.is_symlink():
             parser.error(f"Missing or unsafe package input: {source}")
-    if args.product != "desktop":
-        executable = files[0][0]
-    else:
-        executable = root.parent / "fatrocu-server/target/release/fatrocu-server.exe"
+    executable = files[0][0]
     observed = subprocess.check_output([str(executable), "--version"],
                                        text=True, timeout=20).strip()
     if observed.split()[-1] != version:

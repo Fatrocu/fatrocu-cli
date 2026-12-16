@@ -91,7 +91,7 @@ body:
         CPU/GPU:
         RAM:
         Disk space available:
-        llama.cpp runtime tag:
+        Model provider and version:
 
   - type: textarea
     id: additional

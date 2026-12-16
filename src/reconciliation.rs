@@ -34,7 +34,11 @@ pub fn check_period<'a>(
     let mut identities = BTreeMap::new();
     let mut findings = vec![];
     for d in documents.iter().rev().filter(|d| {
-        d.profile_id == profile.id && month.is_none_or(|m| d.value("date").get(..7) == Some(m))
+        d.profile_id == profile.id
+            && month.is_none_or(|m| {
+                d.value("date").get(..7) == Some(m)
+                    && chrono::NaiveDate::parse_from_str(d.value("date"), "%Y-%m-%d").is_ok()
+            })
     }) {
         let seller = d.value("seller_tax_id");
         let buyer = d.value("buyer_tax_id");

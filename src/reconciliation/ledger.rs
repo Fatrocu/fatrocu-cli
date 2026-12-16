@@ -225,13 +225,11 @@ fn key<'a>(
     )
 }
 
-pub fn compare<'a>(
+pub(crate) fn validate_scope(
     profile: &Profile,
     month: &str,
-    docs: &'a [Document],
-    ledger: Option<&'a Ledger>,
-) -> Result<Vec<Comparison<'a>>> {
-    use Status::*;
+    ledger: Option<&Ledger>,
+) -> Result<NaiveDate> {
     ensure!(
         month.len() == 7
             && month.as_bytes()[4] == b'-'
@@ -246,7 +244,17 @@ pub fn compare<'a>(
         ledger.is_none_or(|l| l.taxpayer == profile.tax_id && l.profile_id == profile.id),
         "Wrong ledger profile"
     );
-    let first = date(&format!("{month}-01"))?;
+    date(&format!("{month}-01"))
+}
+
+pub fn compare<'a>(
+    profile: &Profile,
+    month: &str,
+    docs: &'a [Document],
+    ledger: Option<&'a Ledger>,
+) -> Result<Vec<Comparison<'a>>> {
+    use Status::*;
+    let first = validate_scope(profile, month, ledger)?;
     let inside = |d: NaiveDate| {
         use chrono::Datelike;
         d.year() == first.year() && d.month() == first.month()
@@ -393,7 +401,16 @@ pub fn draft_message(
     rows: &[Comparison<'_>],
     turkish: bool,
 ) -> Option<String> {
-    let mut lines = vec![];
+    draft_with_notes(profile, month, rows, turkish, vec![])
+}
+
+pub(crate) fn draft_with_notes(
+    profile: &Profile,
+    month: &str,
+    rows: &[Comparison<'_>],
+    turkish: bool,
+    mut lines: Vec<String>,
+) -> Option<String> {
     for g in rows {
         match g.status {
             Status::MissingDocument => {

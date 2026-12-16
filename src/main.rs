@@ -25,6 +25,26 @@ struct Cli {
 }
 #[derive(Subcommand)]
 enum Commands {
+    /// Run bounded local checks. No approvals, posting, exports or messages are sent.
+    Agent {
+        #[arg(long, required = true)]
+        profile: Vec<String>,
+        #[arg(long)]
+        month: String,
+        #[arg(long)]
+        ledger: Option<PathBuf>,
+        #[arg(long)]
+        allow_draft: bool,
+        #[arg(long)]
+        allow_preview: bool,
+        #[arg(long)]
+        english: bool,
+        #[arg(long)]
+        model_plan: bool,
+        #[arg(long, requires = "model_plan")]
+        allow_remote_prompt: bool,
+        task: String,
+    },
     /// Compare local records for one taxpayer/month without sending or modifying anything.
     Reconcile {
         #[arg(long)]
@@ -245,13 +265,58 @@ fn run() -> Result<()> {
         .unwrap_or_else(storage::default_data_dir)?;
     if !matches!(
         cli.command,
-        Commands::Reconcile { .. } | Commands::Inbox { .. } | Commands::Process { ocr: true, .. }
+        Commands::Agent { .. }
+            | Commands::Reconcile { .. }
+            | Commands::Inbox { .. }
+            | Commands::Process { ocr: true, .. }
     ) {
         startup(root.clone());
     }
     let mut store = Store::open(root)?;
     match cli.command {
         Commands::Ocr { .. } => unreachable!(),
+        Commands::Agent {
+            profile,
+            month,
+            ledger,
+            allow_draft,
+            allow_preview,
+            english,
+            model_plan,
+            allow_remote_prompt,
+            task,
+        } => {
+            use fatrocu_core::{agent, reconciliation::Ledger};
+            let profiles = profile
+                .iter()
+                .map(|id| store.profile(id))
+                .collect::<Result<Vec<_>>>()?;
+            let ledger = ledger
+                .map(|path| Ledger::read(&path, &profiles[0]))
+                .transpose()?;
+            let endpoint = if model_plan {
+                Some(store.settings()?.endpoint)
+            } else {
+                None
+            };
+            let req = agent::Request {
+                profiles: profile,
+                month,
+                task,
+                allow_draft,
+                allow_preview,
+                english,
+            };
+            let run = agent::run(
+                &req,
+                &profiles,
+                &store.documents()?,
+                ledger.as_ref(),
+                endpoint.as_ref().map(|e| (e, allow_remote_prompt)),
+                &false.into(),
+            )?;
+            print(&run)?;
+        }
         Commands::Reconcile {
             profile,
             month,

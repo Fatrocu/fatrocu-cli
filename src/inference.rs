@@ -110,6 +110,82 @@ impl Endpoint {
                 .header("anthropic-version", "2023-06-01"),
         })
     }
+    pub(crate) fn plan(&self, prompt: &str, consent: bool) -> Result<String> {
+        self.validate()?;
+        ensure!(
+            consent || !self.is_remote(),
+            "Remote planning requires permission"
+        );
+        self.complete(
+            vec![json!({"type":"text","text":prompt})],
+            256,
+            Duration::from_secs(20),
+            32768,
+        )
+    }
+    fn complete(
+        &self,
+        mut content: Vec<Value>,
+        max_tokens: u32,
+        timeout: Duration,
+        limit: u64,
+    ) -> Result<String> {
+        let suffix = match self.protocol {
+            Protocol::OpenAiCompatible => "chat/completions",
+            Protocol::Anthropic => "messages",
+        };
+        if self.protocol == Protocol::Anthropic {
+            for block in &mut content {
+                if block["type"] == "image_url" {
+                    let url = block["image_url"]["url"]
+                        .as_str()
+                        .context("Missing image data")?;
+                    let (mime, data) = url
+                        .strip_prefix("data:")
+                        .and_then(|v| v.split_once(";base64,"))
+                        .context("Invalid image encoding")?;
+                    *block = json!({"type":"image","source":{"type":"base64","media_type":mime,"data":data}});
+                }
+            }
+        }
+        let mut body = json!({"model":self.model,"temperature":0,"max_tokens":max_tokens,"stream":false,"messages":[{"role":"user","content":content}]});
+        if self.protocol == Protocol::OpenAiCompatible {
+            body["response_format"] = json!({"type":"json_object"});
+            if !self.is_remote() {
+                body["chat_template_kwargs"] = json!({"enable_thinking":false});
+            }
+        }
+        let mut request = self
+            .client()?
+            .post(format!("{}/{suffix}", self.url.trim_end_matches('/')))
+            .json(&body);
+        if let Some(name) = &self.api_key_env {
+            request = self.authenticate(request, name)?;
+        }
+        if self.protocol == Protocol::Anthropic {
+            request = request.header("anthropic-version", "2023-06-01");
+        }
+        let response = request
+            .timeout(timeout)
+            .send()
+            .context("Model request failed")?
+            .error_for_status()
+            .context("Model rejected the request")?;
+        let mut bytes = vec![];
+        response.take(limit + 1).read_to_end(&mut bytes)?;
+        ensure!(bytes.len() as u64 <= limit, "Model response exceeds limit");
+        let envelope: Value =
+            serde_json::from_slice(&bytes).context("Invalid model response envelope")?;
+        let raw = envelope
+            .pointer(if self.protocol == Protocol::Anthropic {
+                "/content/0/text"
+            } else {
+                "/choices/0/message/content"
+            })
+            .and_then(Value::as_str)
+            .context("Model response has no text content")?;
+        Ok(raw.to_owned())
+    }
     pub fn infer(
         &self,
         template: &Template,
@@ -134,62 +210,7 @@ impl Endpoint {
             text.is_some() || !images.is_empty(),
             "No document content available for inference"
         );
-        let suffix = match self.protocol {
-            Protocol::OpenAiCompatible => "chat/completions",
-            Protocol::Anthropic => "messages",
-        };
-        if self.protocol == Protocol::Anthropic {
-            for block in &mut content {
-                if block["type"] == "image_url" {
-                    let url = block["image_url"]["url"]
-                        .as_str()
-                        .context("Missing image data")?;
-                    let (mime, data) = url
-                        .strip_prefix("data:")
-                        .and_then(|v| v.split_once(";base64,"))
-                        .context("Invalid image encoding")?;
-                    *block = json!({"type":"image","source":{"type":"base64","media_type":mime,"data":data}});
-                }
-            }
-        }
-        let mut body = json!({"model":self.model,"temperature":0,"max_tokens":8192,"stream":false,"messages":[{"role":"user","content":content}]});
-        if self.protocol == Protocol::OpenAiCompatible {
-            body["response_format"] = json!({"type":"json_object"});
-            if !self.is_remote() {
-                body["chat_template_kwargs"] = json!({"enable_thinking":false});
-            }
-        }
-        let mut request = self
-            .client()?
-            .post(format!("{}/{suffix}", self.url.trim_end_matches('/')))
-            .json(&body);
-        if let Some(name) = &self.api_key_env {
-            request = self.authenticate(request, name)?;
-        }
-        if self.protocol == Protocol::Anthropic {
-            request = request.header("anthropic-version", "2023-06-01");
-        }
-        let response = request
-            .send()
-            .context("Model request failed")?
-            .error_for_status()
-            .context("Model rejected the request")?;
-        let mut bytes = vec![];
-        response.take(4 * 1024 * 1024 + 1).read_to_end(&mut bytes)?;
-        ensure!(
-            bytes.len() <= 4 * 1024 * 1024,
-            "Model response exceeds limit"
-        );
-        let envelope: Value =
-            serde_json::from_slice(&bytes).context("Invalid model response envelope")?;
-        let raw = envelope
-            .pointer(if self.protocol == Protocol::Anthropic {
-                "/content/0/text"
-            } else {
-                "/choices/0/message/content"
-            })
-            .and_then(Value::as_str)
-            .context("Model response has no text content")?;
+        let raw = self.complete(content, 8192, Duration::from_secs(180), 4 * 1024 * 1024)?;
         let raw = raw
             .trim()
             .strip_prefix("```json")

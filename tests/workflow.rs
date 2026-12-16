@@ -439,11 +439,24 @@ fn source_hash_changes_are_rejected_and_deletions_recover_after_interruption() {
 #[test]
 fn private_storage_and_exports_are_rejected_inside_git_checkouts() {
     let temp = tempfile::tempdir().unwrap();
-    std::fs::create_dir(temp.path().join(".git")).unwrap();
+    let marker = temp.path().join(".git");
+    std::fs::create_dir(&marker).unwrap();
+    std::fs::write(marker.join("HEAD"), "ref: refs/heads/main\n").unwrap();
     assert!(Store::open(temp.path().join("data")).is_err());
     let mut d = complete();
     d.approve(&[]).unwrap();
     assert!(export::export(&[d], ExportFormat::Json, &temp.path().join("private.json")).is_err());
+}
+#[test]
+fn empty_git_placeholder_allows_local_data_but_worktrees_still_block_it() {
+    let temp = tempfile::tempdir().unwrap();
+    let marker = temp.path().join(".git");
+    std::fs::create_dir(&marker).unwrap();
+    let path = temp.path().join("Documents").join("pilot");
+    Store::open(&path).unwrap();
+    std::fs::remove_dir(&marker).unwrap();
+    std::fs::write(&marker, "gitdir: /example/worktrees/pilot\n").unwrap();
+    assert!(Store::open(&path).is_err());
 }
 #[test]
 fn spurious_tax_rows_are_critical_hallucinations() {

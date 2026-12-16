@@ -2,9 +2,23 @@
 
 Inspect Turkish receipts and Z reports from a terminal. The CLI and [Fatrocu Desktop](https://github.com/Fatrocu/Fatrocu) share the same Rust core, local store and approval rules.
 
-[Download 3.1.0-beta.2](https://github.com/Fatrocu/fatrocu-cli/releases/tag/3.1.0-beta.2) · [CLI guide](https://fatrocu.github.io/fatrocu-docs/cli/) · [Watch the 18-second demo](https://fatrocu.github.io/fatrocu-docs/cli/#demo) · [Release notes](docs/releases/3.1.0-beta.2.md)
+[Download 3.1.0-beta.3](https://github.com/Fatrocu/fatrocu-cli/releases/tag/3.1.0-beta.3) · [CLI guide](https://fatrocu.github.io/fatrocu-docs/cli/) · [Watch the 18-second demo](https://fatrocu.github.io/fatrocu-docs/cli/#demo) · [Release notes](docs/releases/3.1.0-beta.3.md)
 
 [![A synthetic receipt number read two ways, held for review](https://fatrocu.github.io/fatrocu-docs/media/cli.webp)](https://fatrocu.github.io/fatrocu-docs/cli/#demo)
+
+## Assistant
+
+Run a task on saved documents. Replace the IDs with explicitly selected taxpayers.
+
+```sh
+fatrocu-cli agent --profile ID1 --profile ID2 --month 2026-12 --allow-draft "Z raporlarını ve okunamayan fişleri kontrol et. Mesaj taslağı hazırla."
+fatrocu-cli agent --profile ID1 --month 2026-12 --ledger ledger.csv --english "Check ledger and duplicates"
+fatrocu-cli agent --profile ID1 --month 2026-12 --allow-preview "Prepare import preview"
+```
+
+Use "list documents" for the inventory. Results include the tool counts, document IDs and revisions, and relevant ledger line numbers. Protect the JSON like the original documents. Use one taxpayer per CSV. Use `--model-plan` to opt into the configured planner. Remote planning additionally requires `--allow-remote-prompt` each time.
+
+Offline matching recognizes supported Turkish and English phrases. The selected profiles and month define scope. Check undated documents separately. Optional model planning sends the task text and permitted tool names to the configured endpoint. Keep sensitive details out of the prompt. The assistant cannot approve, export, post or send messages. Verify each suggestion.
 
 ## Inspect one image
 
@@ -26,6 +40,18 @@ fatrocu-cli process --ocr --kind receipt --profile PROFILE_ID ./Inbox/receipt-00
 ```
 
 Use `--kind z-report` for a daily closing report. Review the source and printed VAT breakdown before approving a record. See [local OCR setup](#local-ocr-drafts) for the optional second pass. The examples above do not use a model server.
+
+## Mixed OKC batches
+
+```sh
+fatrocu-cli process --ocr --detect-okc --profile PROFILE_ID receipt.png closing.jpg
+```
+
+Each image or single-page PDF gets its own type. The supported types are receipt, Z report and fuel slip. An unclear type or poor image produces a per-file error. Successful drafts remain available even when the batch returns a nonzero exit code. Retry only the affected files with a better image or an explicit `--kind` instead of `--detect-okc`.
+
+The OCR preview and stored OCR evidence can include `detected_kind` and a per-candidate `confidence` from 0 to 100. This is the original Tesseract token score or RapidOCR recognition score, rounded to an integer. Scores from different engines have different scales. Missing scores are omitted, including PDF text without OCR. Always check the printed value. A corrected value retains its original evidence.
+
+Local OCR never calls a model endpoint. For a separate model-assisted import, choose the type explicitly, omit `--ocr`, and review the endpoint disclosure before authorizing any remote transfer.
 
 ## Build and test
 
@@ -132,3 +158,27 @@ python scripts/benchmark-ocr.py target/release/fatrocu-cli --seed 42 --workers 2
 This generates a temporary synthetic set, checks source hashes and compares the same CLI executable with and without the second engine. It counts exact field suggestions, conflicts, blank fields and elapsed time. It fails on a missing second pass, a drop in correct fields or an increase in errors. Worker counts affect elapsed time. The separate private extraction benchmark in docs/benchmark.md remains on hold.
 
 For uneven lighting the first pass uses adaptive thresholding. A quality score below 85 leaves draft fields blank for manual entry, while the preview still shows any readings. A high image score never authorizes an export.
+
+## Reconcile a month
+
+```sh
+fatrocu-cli reconcile --profile PROFILE_ID --month 2026-12 --ledger /path/outside/git/ledger.csv
+```
+
+Omit the ledger for local duplicate and Z sequence checks. Output includes source documents and a Turkish draft when there are missing documents or possible gaps. Keep it private. No record is changed, approved or sent.
+
+Use UTF-8, comma or semicolon delimiters, **one row per document**, and one taxpayer per file. Column order is free. Headers are the names below or their Turkish equivalents in the example. A VAT-line export must first be grouped by document. This is a comparison format, not a direct import of the app's tax-row CSV.
+
+```csv
+taxpayer_id;date;document_type;seller_tax_id;document_number;gross_total;currency;device_serial
+1234567890;2026-12-01;z_report;1234567890;0427;6786.24;TRY;DEMO000085
+```
+
+```csv
+Mükellef VKN;Tarih;Belge Türü;Satıcı VKN;Belge No;Toplam;Para Birimi;Cihaz Sicili
+1234567890;03.12.2026;e-Arşiv;2222222222;ABC2026000000042;1.500,00;TRY;
+```
+
+Kinds are receipt, z_report, utts and e_archive (Fiş, Z raporu, UTTS and e-Arşiv). Keep identifiers as text. Use 10/11 digit tax IDs, YYYY-MM-DD or DD.MM.YYYY dates, at most two decimals and a three-letter currency. Z reports require device_serial. Optional source_sha256 (SHA256) holds the full source hash. Maximum input size is 8 MiB. Invalid rows reject the entire file.
+
+Comparison uses saved records in the selected month. Check undated documents and OCR values separately. Hash conflicts, multiple candidates and different currencies require review. Receipt numbers may repeat across registers. Sequence gaps refer only to observed Z reports on the same device within the month. Verify the serial, resets and unreadable numbers before requesting documents. Use review --set device_serial=DEMO000085 with the current revision to correct a Z device identifier.

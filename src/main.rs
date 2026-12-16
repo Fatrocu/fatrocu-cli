@@ -25,6 +25,35 @@ struct Cli {
 }
 #[derive(Subcommand)]
 enum Commands {
+    /// Run bounded local checks. No approvals, posting, exports or messages are sent.
+    Agent {
+        #[arg(long, required = true)]
+        profile: Vec<String>,
+        #[arg(long)]
+        month: String,
+        #[arg(long)]
+        ledger: Option<PathBuf>,
+        #[arg(long)]
+        allow_draft: bool,
+        #[arg(long)]
+        allow_preview: bool,
+        #[arg(long)]
+        english: bool,
+        #[arg(long)]
+        model_plan: bool,
+        #[arg(long, requires = "model_plan")]
+        allow_remote_prompt: bool,
+        task: String,
+    },
+    /// Compare local records for one taxpayer/month without sending or modifying anything.
+    Reconcile {
+        #[arg(long)]
+        profile: String,
+        #[arg(long)]
+        month: String,
+        #[arg(long)]
+        ledger: Option<PathBuf>,
+    },
     /// Preview one page as plain text locally. No database, model endpoint or approval.
     Ocr {
         source: PathBuf,
@@ -58,6 +87,9 @@ enum Commands {
         /// Create local review drafts from images and single-page PDFs. Never call the endpoint.
         #[arg(long,conflicts_with_all=["endpoint","model","allow_remote_document_transfer","no_model"])]
         ocr: bool,
+        /// Detect receipt, Z report or fuel slip per file. Unknown types require manual selection.
+        #[arg(long, requires = "ocr", conflicts_with = "kind")]
+        detect_okc: bool,
         #[arg(long, value_enum, default_value = "e-archive")]
         kind: DocumentKind,
         #[arg(long)]
@@ -233,13 +265,72 @@ fn run() -> Result<()> {
         .unwrap_or_else(storage::default_data_dir)?;
     if !matches!(
         cli.command,
-        Commands::Inbox { .. } | Commands::Process { ocr: true, .. }
+        Commands::Agent { .. }
+            | Commands::Reconcile { .. }
+            | Commands::Inbox { .. }
+            | Commands::Process { ocr: true, .. }
     ) {
         startup(root.clone());
     }
     let mut store = Store::open(root)?;
     match cli.command {
         Commands::Ocr { .. } => unreachable!(),
+        Commands::Agent {
+            profile,
+            month,
+            ledger,
+            allow_draft,
+            allow_preview,
+            english,
+            model_plan,
+            allow_remote_prompt,
+            task,
+        } => {
+            use fatrocu_core::{agent, reconciliation::Ledger};
+            let profiles = profile
+                .iter()
+                .map(|id| store.profile(id))
+                .collect::<Result<Vec<_>>>()?;
+            let ledger = ledger
+                .map(|path| Ledger::read(&path, &profiles[0]))
+                .transpose()?;
+            let endpoint = if model_plan {
+                Some(store.settings()?.endpoint)
+            } else {
+                None
+            };
+            let req = agent::Request {
+                profiles: profile,
+                month,
+                task,
+                allow_draft,
+                allow_preview,
+                english,
+            };
+            let run = agent::run(
+                &req,
+                &profiles,
+                &store.documents()?,
+                ledger.as_ref(),
+                endpoint.as_ref().map(|e| (e, allow_remote_prompt)),
+                &false.into(),
+            )?;
+            print(&run)?;
+        }
+        Commands::Reconcile {
+            profile,
+            month,
+            ledger,
+        } => {
+            use fatrocu_core::reconciliation::*;
+            let p = store.profile(&profile)?;
+            let docs = store.documents()?;
+            let ledger = ledger.map(|file| Ledger::read(&file, &p)).transpose()?;
+            let rows = compare(&p, &month, &docs, ledger.as_ref())?;
+            print(
+                &serde_json::json!({"month":month,"profile_id":profile,"local":check_period(&p,&docs,Some(&month)),"comparisons":rows,"draft":draft_message(&p,&month,&rows,true)}),
+            )?;
+        }
         Commands::Inbox { profile, folder } => print(&store.scan_inbox(&profile, &folder)?)?,
         Commands::Profile { action } => match action {
             Profiles::List => print(&store.profiles()?)?,
@@ -274,11 +365,12 @@ fn run() -> Result<()> {
             allow_remote_document_transfer,
             no_model,
             ocr,
+            detect_okc,
             no_merge_taxes,
         } => {
             let profile = store.profile(&profile)?;
             let template = store.template(template.as_deref().unwrap_or(
-                if kind == DocumentKind::EArchive {
+                if !detect_okc && kind == DocumentKind::EArchive {
                     "e_archive"
                 } else {
                     "okc"
@@ -298,7 +390,9 @@ fn run() -> Result<()> {
             let mut result = vec![];
             let mut failed = false;
             for file in files {
-                let draft = if ocr {
+                let draft = if detect_okc {
+                    fatrocu_core::ocr::draft_detected(&file, &profile, &template, None)
+                } else if ocr {
                     fatrocu_core::ocr::draft(&file, &profile, &template, kind, None)
                 } else {
                     extraction::extract(
@@ -363,6 +457,14 @@ fn run() -> Result<()> {
                 let (key, value) = pair
                     .split_once('=')
                     .context("Use --set field=value; an empty value means null")?;
+                if key == "device_serial" && d.kind == DocumentKind::ZReport {
+                    ensure!(
+                        value.is_empty() || fatrocu_core::reconciliation::valid_serial(value),
+                        "Invalid device serial"
+                    );
+                    d.device_serial = value.into();
+                    continue;
+                }
                 ensure!(d.fields.contains_key(key), "Unknown template field: {key}");
                 d.set(key, Some(value.into()));
             }

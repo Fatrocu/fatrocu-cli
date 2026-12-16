@@ -144,3 +144,27 @@ python scripts/benchmark-ocr.py target/release/fatrocu-cli --seed 42 --workers 2
 This generates a temporary synthetic set, checks source hashes and compares the same CLI executable with and without the second engine. It counts exact field suggestions, conflicts, blank fields and elapsed time. It fails on a missing second pass, a drop in correct fields or an increase in errors. Worker counts affect elapsed time. The separate private extraction benchmark in docs/benchmark.md remains on hold.
 
 For uneven lighting the first pass uses adaptive thresholding. A quality score below 85 leaves draft fields blank for manual entry, while the preview still shows any readings. A high image score never authorizes an export.
+
+## Reconcile a month (development branch)
+
+```sh
+fatrocu-cli reconcile --profile PROFILE_ID --month 2026-12 --ledger /path/outside/git/ledger.csv
+```
+
+Omit the ledger for local duplicate and Z sequence checks. Output includes source documents and a Turkish draft when there are missing documents or possible gaps. Keep it private. No record is changed, approved or sent.
+
+Use UTF-8, comma or semicolon delimiters, **one row per document**, and one taxpayer per file. Column order is free. Headers are the names below or their Turkish equivalents in the example. A VAT-line export must first be grouped by document. This is a comparison format, not a direct import of the app's tax-row CSV.
+
+```csv
+taxpayer_id;date;document_type;seller_tax_id;document_number;gross_total;currency;device_serial
+1234567890;2026-12-01;z_report;1234567890;0427;6786.24;TRY;DEMO000085
+```
+
+```csv
+Mükellef VKN;Tarih;Belge Türü;Satıcı VKN;Belge No;Toplam;Para Birimi;Cihaz Sicili
+1234567890;03.12.2026;e-Arşiv;2222222222;ABC2026000000042;1.500,00;TRY;
+```
+
+Kinds are receipt, z_report, utts and e_archive (Fiş, Z raporu, UTTS and e-Arşiv). Keep identifiers as text. Use 10/11 digit tax IDs, YYYY-MM-DD or DD.MM.YYYY dates, at most two decimals and a three-letter currency. Z reports require device_serial. Optional source_sha256 (SHA256) holds the full source hash. Maximum input size is 8 MiB. Invalid rows reject the entire file.
+
+Comparison uses saved records in the selected month. Check undated documents and OCR values separately. Hash conflicts, multiple candidates and different currencies require review. Receipt numbers may repeat across registers. Sequence gaps refer only to observed Z reports on the same device within the month. Verify the serial, resets and unreadable numbers before requesting documents. Use review --set device_serial=DEMO000085 with the current revision to correct a Z device identifier.

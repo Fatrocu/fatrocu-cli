@@ -71,6 +71,9 @@ fn draft_inner(
     let mut draft = Document::blank(profile, template, kind);
     draft.source_sha256 = page.source_sha256;
     draft.extraction_method = page.method.into();
+    if kind == DocumentKind::ZReport && page.review.image_warning.is_none() {
+        draft.device_serial = device_serial(&page.text).unwrap_or_default().into();
+    }
     // Keep low-quality readings visible beside the image, but leave entry to the operator.
     for item in page
         .review
@@ -254,12 +257,30 @@ fn attach_scores(review: &mut Review, text: &str, tsv: &str) {
     }
 }
 
+fn device_serial(text: &str) -> Option<&str> {
+    let mut matches = text.lines().filter_map(|line| {
+        let mut words = line.split_whitespace();
+        if !matches!(words.next()?, "ÖKC" | "OKC")
+            || !matches!(words.next()?, "SİCİL" | "SICIL")
+            || words.next()?.trim_end_matches(':') != "NO"
+        {
+            return None;
+        }
+        let serial = words.next()?;
+        (words.next().is_none() && crate::reconciliation::valid_serial(serial)).then_some(serial)
+    });
+    let serial = matches.next()?;
+    matches.all(|s| s == serial).then_some(serial)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::model::DocumentKind::*;
     #[test]
     fn classification_ignores_footer_and_abstains_on_mixed_signals() {
+        assert_eq!(device_serial("ÖKC SİCİL NO DEM0000085"), Some("DEM0000085"));
+        assert_eq!(device_serial("ÖKC SİCİL NO D11\nÖKC SİCİL NO D12"), None);
         for (text, kind) in [
             ("EKÜ NO 0001 Z NO 0427", None),
             ("FİŞ NO 0007 KASA 01\nEKÜ NO 0001 Z NO 0427", Some(Receipt)),

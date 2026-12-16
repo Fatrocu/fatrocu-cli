@@ -162,6 +162,8 @@ pub enum ReviewStatus {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Document {
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub device_serial: String,
     pub schema_version: u32,
     pub id: String,
     pub revision: u64,
@@ -187,6 +189,7 @@ impl Document {
     pub fn blank(profile: &Profile, template: &Template, kind: DocumentKind) -> Self {
         Self {
             schema_version: crate::SCHEMA_VERSION,
+            device_serial: String::new(),
             id: Uuid::new_v4().to_string(),
             revision: 0,
             profile_id: profile.id.clone(),

@@ -1,8 +1,11 @@
 //! Read-only checks on saved drafts and approved records for one taxpayer.
+mod ledger;
 use crate::model::{Document, DocumentKind, Profile, decimal, valid_tax_id};
+pub use ledger::*;
 use std::collections::BTreeMap;
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Reason {
     ExactCopy,
     DifferentTaxpayer,
@@ -10,6 +13,7 @@ pub enum Reason {
     AmountMismatch,
 }
 
+#[derive(serde::Serialize)]
 pub struct Finding<'a> {
     pub reason: Reason,
     pub document: &'a Document,
@@ -17,15 +21,21 @@ pub struct Finding<'a> {
 }
 
 pub fn check<'a>(profile: &Profile, documents: &'a [Document]) -> Vec<Finding<'a>> {
+    check_period(profile, documents, None)
+}
+
+pub fn check_period<'a>(
+    profile: &Profile,
+    documents: &'a [Document],
+    month: Option<&str>,
+) -> Vec<Finding<'a>> {
     use Reason::*;
     let mut hashes = BTreeMap::new();
     let mut identities = BTreeMap::new();
     let mut findings = vec![];
-    for d in documents
-        .iter()
-        .rev()
-        .filter(|d| d.profile_id == profile.id)
-    {
+    for d in documents.iter().rev().filter(|d| {
+        d.profile_id == profile.id && month.is_none_or(|m| d.value("date").get(..7) == Some(m))
+    }) {
         let seller = d.value("seller_tax_id");
         let buyer = d.value("buyer_tax_id");
         let invoice = d.kind == DocumentKind::EArchive;
@@ -62,7 +72,15 @@ pub fn check<'a>(profile: &Profile, documents: &'a [Document]) -> Vec<Finding<'a
             continue;
         }
         // Receipt numbers can recur across registers. Never merge or approve a candidate.
-        let key = (d.kind as u8, seller, date, number);
+        let device = if d.kind == DocumentKind::ZReport {
+            if !valid_serial(&d.device_serial) {
+                continue;
+            }
+            d.device_serial.as_str()
+        } else {
+            ""
+        };
+        let key = (d.kind as u8, seller, date, number, device);
         let first = *identities.entry(key).or_insert(d);
         if first.id == d.id {
             continue;

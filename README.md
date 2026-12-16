@@ -2,7 +2,7 @@
 
 Inspect Turkish receipts and Z reports from a terminal. The CLI and [Fatrocu Desktop](https://github.com/Fatrocu/Fatrocu) share the same Rust core, local store and approval rules.
 
-[Download 3.1.0-beta.3](https://github.com/Fatrocu/fatrocu-cli/releases/tag/3.1.0-beta.3) · [CLI guide](https://fatrocu.github.io/fatrocu-docs/cli/) · [Watch the 18-second demo](https://fatrocu.github.io/fatrocu-docs/cli/#demo) · [Release notes](docs/releases/3.1.0-beta.3.md)
+[Download 3.1.0-beta.4](https://github.com/Fatrocu/fatrocu-cli/releases/tag/3.1.0-beta.4) · [CLI guide](https://fatrocu.github.io/fatrocu-docs/cli/) · [Watch the 18-second demo](https://fatrocu.github.io/fatrocu-docs/cli/#demo) · [Release notes](docs/releases/3.1.0-beta.4.md)
 
 [![A synthetic receipt number read two ways, held for review](https://fatrocu.github.io/fatrocu-docs/media/cli.webp)](https://fatrocu.github.io/fatrocu-docs/cli/#demo)
 
@@ -97,13 +97,14 @@ fatrocu-cli settings set --endpoint <HTTPS_BASE_URL/v1> --model <MODEL_ID> --api
 fatrocu-cli settings set --protocol anthropic --endpoint https://api.anthropic.com/v1 --model <MODEL_ID> --api-key-env ANTHROPIC_API_KEY
 fatrocu-cli connection-check
 fatrocu-cli backup <NEW_BACKUP_DIRECTORY>
+fatrocu-cli restore <TRUSTED_BACKUP_DIRECTORY> <NEW_WORKSPACE_DIRECTORY>
 ```
 
 Credentials are read from the named environment variable. They are never persisted in settings. OpenAI-compatible chat models must support text/image messages, JSON mode, temperature and max_tokens. Claude uses Messages protocol version 2023-06-01. Provider accounts, model availability and billing are managed by the user; live hosted-provider tests are not run without credentials and explicit data-transfer authorization.
 
 For every non-loopback inference endpoint, the CLI prints the exact destination disclosure to stderr and refuses document transfer without `--allow-remote-document-transfer`. HTTP redirects and HTTP proxy use are disabled for model requests. No remote endpoint is configured by default. Connection checks do not send documents. Startup version checks use only release metadata and never alter JSON stdout.
 
-The application-data directory is shared with the desktop. Override it with `FATROCU_DATA_DIR` or `--data-dir`. It contains SQLite records and retained originals, outside the installation. The core rejects data/backup/export destinations inside Git checkouts. Delete a document with `delete <ID> --revision <N>`; back up first if you need to retain it. Backup copies the database and source directory to a fresh destination.
+The application-data directory is shared with the desktop. Override it with `FATROCU_DATA_DIR` or `--data-dir`. It contains SQLite records and retained originals, outside the installation. The core rejects data/backup/export destinations inside Git checkouts. Delete a document with `delete <ID> --revision <N>`; back up first if you need to retain it. Backup verifies the database and retained source checksums. Only referenced files are included. Restore a trusted local backup to a new directory, inspect it with `fatrocu-cli --data-dir NEW_WORKSPACE_DIRECTORY list`, then point the application to it. Settings come from the backup. In-flight jobs are excluded. Keep the original workspace until you have verified the restored data.
 
 Telemetry preference defaults to enabled and can be changed with `settings set --telemetry false`. **Package collection and purge are deferred until the user decides its contents and disable/delete behavior.** No telemetry package is created, uploaded or erased by this implementation.
 

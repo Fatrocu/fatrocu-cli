@@ -49,10 +49,21 @@ pub fn outside_repository(path: &Path) -> Result<()> {
         existing = existing.parent().context("Cannot resolve data path")?;
     }
     let canonical = existing.canonicalize()?;
-    ensure!(
-        !canonical.ancestors().any(|p| p.join(".git").exists()),
-        "Private documents, records, backups and exports must stay outside Git repositories"
-    );
+    for dir in canonical.ancestors().filter(|p| p.is_dir()) {
+        let marker = dir.join(".git");
+        let metadata = match marker.symlink_metadata() {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            result => result?,
+        };
+        // Some home and temporary directories contain empty .git placeholders.
+        // A worktree file, symlink or any actual Git metadata must still block access.
+        ensure!(
+            metadata.is_dir()
+                && !canonical.starts_with(&marker)
+                && marker.read_dir()?.next().is_none(),
+            "Private documents, records, backups and exports must stay outside Git repositories"
+        );
+    }
     Ok(())
 }
 impl Store {

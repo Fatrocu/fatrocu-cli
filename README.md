@@ -1,6 +1,31 @@
-# Fatrocu CLI and shared core 3.1
+# Fatrocu CLI
 
-Rust document extraction, human review and local export for Windows and Linux. This repository owns `fatrocu_core`; the native Windows desktop calls the library directly.
+Inspect Turkish receipts and Z reports from a terminal. The CLI and [Fatrocu Desktop](https://github.com/Fatrocu/Fatrocu) share the same Rust core, local store and approval rules.
+
+[Download 3.1.0-beta.2](https://github.com/Fatrocu/fatrocu-cli/releases/tag/3.1.0-beta.2) · [CLI guide](https://fatrocu.github.io/fatrocu-docs/cli/) · [Watch the 18-second demo](https://fatrocu.github.io/fatrocu-docs/cli/#demo) · [Release notes](docs/releases/3.1.0-beta.2.md)
+
+[![A synthetic receipt number read two ways, held for review](https://fatrocu.github.io/fatrocu-docs/media/cli.webp)](https://fatrocu.github.io/fatrocu-docs/cli/#demo)
+
+## Inspect one image
+
+Extract the unsigned x86_64 preview for Windows or Linux and put the executable on PATH. Install Tesseract with Turkish data. Run this from a private folder outside Git.
+
+```sh
+fatrocu-cli ocr receipt.jpg
+```
+
+The JSON preview contains the recognized text, candidates, evidence lines, quality and second-pass status. No profile is required. In the [synthetic demo](https://fatrocu.github.io/fatrocu-docs/inbox/), the two engines read **44** and **4844**. Neither value is filled in automatically.
+
+## Create a review draft
+
+```sh
+fatrocu-cli profile add --name Demo --tax-id 1234567890
+# Replace PROFILE_ID with the returned id.
+fatrocu-cli inbox --profile PROFILE_ID ./Inbox
+fatrocu-cli process --ocr --kind receipt --profile PROFILE_ID ./Inbox/receipt-0001.png
+```
+
+Use `--kind z-report` for a daily closing report. Review the source and printed VAT breakdown before approving a record. See [local OCR setup](#local-ocr-drafts) for the optional second pass. The examples above do not use a model server.
 
 ## Build and test
 
@@ -13,7 +38,7 @@ cargo fmt --check
 
 PDF text extraction is implemented in Rust. PDF page previews and scanned-PDF inference also require Poppler `pdftoppm` on PATH. Optionally, `pdftotext` adds exact word coordinates. Install Poppler through your operating system package manager or a trusted distribution. Images use PNG/JPEG directly.
 
-## Local automation
+## Optional model-assisted workflow
 
 Start the model with `fatrocu-server setup`, then `fatrocu-server start` on subsequent launches. The default endpoint is `http://127.0.0.1:1842/v1`; the single text/vision model is `unsloth/Qwen3.5-4B-GGUF:UD-Q4_K_XL`.
 
@@ -73,7 +98,7 @@ Run `fatrocu-cli inbox --profile PROFILE_ID /absolute/path/to/inbox` with an exi
 
 The database remembers SHA-256 sightings per profile. A sighting says nothing about posting or approval. copy_of points to the first exact match in this folder. similar_to is a conservative thumbnail check for re-encoded images. It can miss alternate camera angles and mistake changes in tiny text for compression. Keep all sources for human review. JSON output contains local paths. Keep it private. No import, extraction, update check or model request runs for this command.
 
-### Local text preview (development branch)
+### Local text preview
 
 Inbox shows advisory PNG/JPEG quality scores adapted from Capture. A score below 85 prompts inspection and never blocks import. The score measures image features only. A score of 100 can still accompany incorrect OCR. Full-page scans and photographed pages use different framing checks.
 

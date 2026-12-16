@@ -26,6 +26,8 @@ pub struct Review {
     pub conflicts: Vec<Conflict>,
     pub second_pass: String,
     pub regions: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image_warning: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -64,6 +66,7 @@ impl Review {
             conflicts: vec![],
             second_pass: "not_applicable".into(),
             regions: 0,
+            image_warning: None,
         }
     }
     pub(crate) fn check(&mut self, text: &str, folder: &Path) {

@@ -282,7 +282,7 @@ impl Store {
         d.revision = next.revision;
         Ok(())
     }
-    pub fn review(&self, d: &mut Document) -> Result<()> {
+    fn validate_edit(&self, d: &mut Document) -> Result<()> {
         let old = self.document(&d.id)?;
         validate_review_edit(&old, d)?;
         ensure!(
@@ -291,7 +291,17 @@ impl Store {
         );
         d.accepted_missing.clear();
         d.direction(&self.profile(&d.profile_id)?);
+        Ok(())
+    }
+    pub fn review(&self, d: &mut Document) -> Result<()> {
+        self.validate_edit(d)?;
         self.save(d)
+    }
+    /// Keep edits and approval in one revision. A failed approval must leave the editor current.
+    pub fn review_and_approve(&self, mut d: Document, ack: &[String]) -> Result<()> {
+        self.validate_edit(&mut d)?;
+        d.approve(ack)?;
+        self.save(&mut d)
     }
     pub fn approve(&self, id: &str, revision: u64, ack: &[String]) -> Result<Document> {
         let mut d = self.document(id)?;

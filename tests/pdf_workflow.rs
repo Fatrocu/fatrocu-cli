@@ -116,8 +116,19 @@ fn local_drafts_are_unverified_retained_and_deduplicated_per_profile() {
     let store = Store::open(&root).unwrap();
     let mut saved = store.document(&d.id).unwrap();
     assert_eq!(saved.ocr, d.ocr);
-    saved.ocr = None;
-    assert!(store.review(&mut saved).is_err());
+    assert!(store.review_and_approve(saved.clone(), &[]).is_err());
+    assert_eq!(store.document(&saved.id).unwrap(), saved);
+    saved.set("seller_name", Some("Corrected".into()));
+    store.review(&mut saved).unwrap();
+    let ack: Vec<_> = saved.issues().into_iter().map(|i| i.path).collect();
+    let mut invalid = saved.clone();
+    invalid.ocr = None;
+    assert!(store.review(&mut invalid).is_err());
+    store.review_and_approve(saved.clone(), &ack).unwrap();
+    let approved = store.document(&d.id).unwrap();
+    assert_eq!(approved.status, ReviewStatus::Approved);
+    assert_eq!(approved.revision, saved.revision + 1);
+
     assert!(
         ocr::draft(
             &file,

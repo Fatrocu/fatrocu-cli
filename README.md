@@ -95,3 +95,15 @@ This mode skips the endpoint and does not auto-approve. It keeps original files 
 The optional second read uses an absolute `FATROCU_RAPID_DIR` containing `latin.onnx` and an isolated Python 3.12 runtime at `python/python.exe` on Windows or `python/bin/python` on Linux. Install `rapidocr-onnxruntime==1.4.4` in that runtime. Use [RapidAI Latin PP-OCRv3](https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.10.0/onnx/PP-OCRv4/rec/latin_PP-OCRv3_rec_mobile.onnx) with SHA-256 `e9d7a33667e8aaa702862975186adf2012e3f390cc0f9422865957125f8071cf`. The Windows OCR pilot includes setup for both engines. No model download happens during OCR.
 
 Inspect `second_pass` in the preview or `document.ocr` in a draft. A missing or failed helper leaves first-pass suggestions available. A region is eligible when a label is located and its value is absent or low-confidence. Valid second readings need a score of at least 0.97. Conflicting suggestions are withheld for review. Human verification is required even if both engines agree.
+
+### Repeating the synthetic comparison
+
+Use the sibling Sahtekar checkout with its requirements and fonts installed. Set the local rapid runtime as above, make the Turkish Tesseract executable available, and keep the OS temporary directory outside Git. Run the following from the CLI checkout.
+
+```text
+python scripts/benchmark-ocr.py target/release/fatrocu-cli --seed 42 --workers 2
+```
+
+This generates a temporary synthetic set, checks source hashes and compares the same CLI executable with and without the second engine. It counts exact field suggestions, conflicts, blank fields and elapsed time. It fails on a missing second pass, a drop in correct fields or an increase in errors. Worker counts affect elapsed time. The separate private extraction benchmark in docs/benchmark.md remains on hold.
+
+For uneven lighting the first pass uses adaptive thresholding. A quality score below 85 leaves draft fields blank for manual entry, while the preview still shows any readings. A high image score never authorizes an export.

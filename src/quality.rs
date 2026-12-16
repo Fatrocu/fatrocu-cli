@@ -6,6 +6,7 @@ use serde::Serialize;
 #[derive(Clone, Copy, Debug, Serialize)]
 pub struct Quality {
     pub score: u8,
+    pub uneven_light: bool,
     pub hint: &'static str,
 }
 
@@ -16,6 +17,7 @@ pub fn analyze(source: &GrayImage) -> Quality {
 pub(crate) fn inspect(source: &GrayImage) -> (Quality, Option<f32>) {
     let invalid = Quality {
         score: 0,
+        uneven_light: false,
         hint: "Check page boundaries and lighting",
     };
     let (w, h) = source.dimensions();
@@ -89,6 +91,7 @@ pub(crate) fn inspect(source: &GrayImage) -> (Quality, Option<f32>) {
         return (
             Quality {
                 score: 0,
+                uneven_light: false,
                 hint: "Check for a cropped page",
             },
             None,
@@ -155,9 +158,17 @@ pub(crate) fn inspect(source: &GrayImage) -> (Quality, Option<f32>) {
         }
     }
     let score = score.round() as u8;
+    let uneven_light = has_shadow(&thumb);
     let quality = Quality {
         score,
-        hint: if score >= 85 { "Clear" } else { hint },
+        uneven_light,
+        hint: if uneven_light && score >= 85 {
+            "Uneven lighting"
+        } else if score >= 85 {
+            "Clear"
+        } else {
+            hint
+        },
     };
     let tilt = if scan {
         None
@@ -165,6 +176,17 @@ pub(crate) fn inspect(source: &GrayImage) -> (Quality, Option<f32>) {
         page_tilt(&spans[top..bottom])
     };
     (quality, tilt)
+}
+
+// Ignore the desk around the sheet and one outlier in each direction.
+fn has_shadow(thumb: &GrayImage) -> bool {
+    let grid = image::imageops::thumbnail(thumb, 5, 5);
+    let mut center = [0u8; 9];
+    for (i, v) in center.iter_mut().enumerate() {
+        *v = grid.get_pixel(1 + i as u32 % 3, 1 + i as u32 / 3)[0];
+    }
+    center.sort_unstable();
+    center[1] >= 95 && center[7] >= 185 && center[7] - center[1] >= 65
 }
 
 // Fit both paper edges away from the corners. Reject perspective and broken outlines.
@@ -205,6 +227,28 @@ fn page_tilt(rows: &[(usize, usize)]) -> Option<f32> {
 mod tests {
     use super::*;
     use image::Luma;
+    #[test]
+    fn lighting_ignores_a_single_dark_patch_and_the_desk() {
+        let mut page = GrayImage::from_fn(100, 100, |x, y| {
+            Luma([if (20..80).contains(&x) && (20..80).contains(&y) {
+                225
+            } else {
+                30
+            }])
+        });
+        for x in 20..40 {
+            for y in 20..40 {
+                page.put_pixel(x, y, Luma([120]));
+            }
+        }
+        assert!(!has_shadow(&page));
+        for x in 20..40 {
+            for y in 20..80 {
+                page.put_pixel(x, y, Luma([120]));
+            }
+        }
+        assert!(has_shadow(&page));
+    }
     #[test]
     fn only_straight_parallel_edges_are_used_for_rotation() {
         for direction in [-1, 1] {

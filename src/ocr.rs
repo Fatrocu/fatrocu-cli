@@ -44,7 +44,13 @@ pub fn draft(
     let mut draft = Document::blank(profile, template, kind);
     draft.source_sha256 = page.source_sha256;
     draft.extraction_method = page.method.into();
-    for item in &page.review.candidates {
+    // Keep low-quality readings visible beside the image, but leave entry to the operator.
+    for item in page
+        .review
+        .candidates
+        .iter()
+        .filter(|_| page.review.image_warning.is_none())
+    {
         if let Some(field) = draft.fields.get_mut(&item.field) {
             field.value = Some(if item.field == "date" {
                 crate::extraction::normalize_date(&item.value)
@@ -125,6 +131,9 @@ pub fn read_page(source: &Path, page: u32, expected: Option<&str>) -> Result<Pre
         .arg(&base)
         .args(["-l", "tur", "--psm", "6"])
         .env("OMP_THREAD_LIMIT", "1");
+    if quality.uneven_light {
+        command.args(["-c", "thresholding_method=2"]);
+    }
     if std::env::var_os("FATROCU_RAPID_DIR").is_some() {
         command.args(["-c", "tessedit_create_tsv=1", "-c", "tessedit_create_txt=1"]);
     }
@@ -133,6 +142,12 @@ pub fn read_page(source: &Path, page: u32, expected: Option<&str>) -> Result<Pre
     let text = fs::read_to_string(base.with_extension("txt"))?;
     let mut review = Review::first(text.trim());
     review.check(text.trim(), scratch.path());
+    if quality.score < 85 {
+        review.image_warning = Some(format!(
+            "{} / 100 · {}. Verify manually or retake the photo. Draft fields were left blank.",
+            quality.score, quality.hint
+        ));
+    }
     Ok(Preview {
         page,
         pages,

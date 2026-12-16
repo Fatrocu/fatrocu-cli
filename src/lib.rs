@@ -8,6 +8,7 @@ pub mod model;
 pub mod ocr;
 mod ocr_fields;
 pub mod quality;
+pub mod reconciliation;
 mod second_pass;
 pub mod storage;
 pub mod update;

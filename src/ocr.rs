@@ -1,4 +1,5 @@
 //! Local text preview only. Never turn OCR output into a verified field.
+pub use crate::second_pass::Review;
 use crate::{
     extraction::{render_page, run_helper},
     inbox::{decode_gray, read_source},
@@ -14,7 +15,8 @@ pub struct Preview {
     pub pages: u32,
     pub method: &'static str,
     pub text: String,
-    pub candidates: Vec<crate::ocr_fields::Candidate>,
+    #[serde(flatten)]
+    pub review: Review,
     pub deskewed: bool,
     pub quality: Option<Quality>,
 }
@@ -59,7 +61,7 @@ pub fn read_page(source: &Path, page: u32, expected: Option<&str>) -> Result<Pre
                 pages,
                 method: "pdf_text",
                 text: text.trim().to_owned(),
-                candidates: crate::ocr_fields::suggest(text.trim()),
+                review: Review::first(text.trim()),
                 deskewed: false,
                 quality: None,
             });
@@ -79,21 +81,26 @@ pub fn read_page(source: &Path, page: u32, expected: Option<&str>) -> Result<Pre
         gray.save(&input)?;
     }
     let base = scratch.path().join("read");
-    run_helper(
-        Command::new("tesseract")
-            .arg(&input)
-            .arg(&base)
-            .args(["-l", "tur", "--psm", "6"])
-            .env("OMP_THREAD_LIMIT", "1"),
-    )
-    .context("Local OCR needs Tesseract with Turkish language data (tur)")?;
+    let mut command = Command::new("tesseract");
+    command
+        .arg(&input)
+        .arg(&base)
+        .args(["-l", "tur", "--psm", "6"])
+        .env("OMP_THREAD_LIMIT", "1");
+    if std::env::var_os("FATROCU_RAPID_DIR").is_some() {
+        command.args(["-c", "tessedit_create_tsv=1", "-c", "tessedit_create_txt=1"]);
+    }
+    run_helper(&mut command)
+        .context("Local OCR needs Tesseract with Turkish language data (tur)")?;
     let text = fs::read_to_string(base.with_extension("txt"))?;
+    let mut review = Review::first(text.trim());
+    review.check(text.trim(), scratch.path());
     Ok(Preview {
         page,
         pages,
         method: "tesseract_tur",
         text: text.trim().to_owned(),
-        candidates: crate::ocr_fields::suggest(text.trim()),
+        review,
         deskewed: tilt.is_some(),
         quality: Some(quality),
     })

@@ -82,6 +82,7 @@ fn local_preview_prefers_text_and_checks_snapshot() {
     assert!(result.quality.is_none());
     assert!(
         result
+            .review
             .candidates
             .iter()
             .any(|c| c.field == "gross_total" && c.value == "120,00")

@@ -8,6 +8,7 @@ pub mod model;
 pub mod ocr;
 mod ocr_fields;
 pub mod quality;
+mod second_pass;
 pub mod storage;
 pub mod update;
 pub const DEFAULT_MODEL: &str = "unsloth/Qwen3.5-4B-GGUF:UD-Q4_K_XL";

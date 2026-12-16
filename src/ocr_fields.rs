@@ -3,15 +3,16 @@ use crate::model::decimal;
 use chrono::NaiveDate;
 use std::collections::BTreeMap;
 
-#[derive(Debug, serde::Serialize)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq)]
 pub struct Candidate {
-    pub field: &'static str,
+    pub field: String,
+    pub second_read: bool,
     pub value: String,
     pub line: usize,
     pub evidence: String,
 }
 
-fn money(value: &str) -> bool {
+pub(crate) fn money(value: &str) -> bool {
     let Some((whole, fraction)) = value.split_once(',') else {
         return false;
     };
@@ -27,7 +28,7 @@ fn digits(s: &str) -> bool {
     !s.is_empty() && s.bytes().all(|c| c.is_ascii_digit())
 }
 
-fn identifier(s: &str) -> bool {
+pub(crate) fn identifier(s: &str) -> bool {
     s.len() <= 48
         && s.starts_with(|c: char| c.is_ascii_alphanumeric())
         && s.bytes()
@@ -74,7 +75,8 @@ pub fn suggest(text: &str) -> Vec<Candidate> {
             breakdowns.push((
                 base,
                 Candidate {
-                    field: "tax_total",
+                    field: "tax_total".into(),
+                    second_read: false,
                     value: tax.into(),
                     line: i + 1,
                     evidence: line.into(),
@@ -98,7 +100,8 @@ pub fn suggest(text: &str) -> Vec<Candidate> {
                 })
                 .or_insert_with(|| {
                     Some(Candidate {
-                        field,
+                        field: field.into(),
+                        second_read: false,
                         value: value.into(),
                         line: i + 1,
                         evidence: line.into(),

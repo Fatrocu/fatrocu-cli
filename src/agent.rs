@@ -157,7 +157,21 @@ fn offline(lower: &str) -> Plan {
     Plan { tools }
 }
 
-fn plan(req: &Request, endpoint: Option<(&Endpoint, bool)>, ledger: bool) -> Result<Vec<Tool>> {
+pub fn recipe(task: &str) -> Result<Vec<Tool>> {
+    let req = Request {
+        task: task.into(),
+        month: crate::reconciliation::current_month(),
+        allow_draft: true,
+        allow_preview: true,
+        ..Default::default()
+    };
+    plan(&req, None, true)
+}
+pub enum Planner<'a> {
+    Endpoint(&'a Endpoint, bool),
+    ChatGPT(&'a crate::chatgpt::Session, usize),
+}
+fn plan(req: &Request, endpoint: Option<Planner<'_>>, ledger: bool) -> Result<Vec<Tool>> {
     use Tool::*;
     let mut allowed = vec![
         ListDocuments,
@@ -255,13 +269,16 @@ fn plan(req: &Request, endpoint: Option<(&Endpoint, bool)>, ledger: bool) -> Res
             ensure!(token.starts_with(&req.month), "Check task period");
         }
     }
-    let plan: Plan = if let Some((model, consent)) = endpoint {
+    let plan: Plan = if let Some(model) = endpoint {
         let prompt = format!(
             "Choose only checks requested by the operator. Return JSON only: {{\"tools\":[...]}}. Use unique strings from {}. No arguments. For an unsupported request return an empty list. For a message include its source checks. Task: {}",
             serde_json::to_string(&allowed)?,
             serde_json::to_string(&req.task)?
         );
-        let raw = model.plan(&prompt, consent)?;
+        let raw = match model {
+            Planner::Endpoint(endpoint, consent) => endpoint.plan(&prompt, consent)?,
+            Planner::ChatGPT(session, i) => session.respond(i, &prompt)?,
+        };
         serde_json::from_str(&raw).map_err(|_| anyhow::anyhow!("Invalid tool plan"))?
     } else {
         offline(&task)
@@ -297,6 +314,23 @@ pub fn run(
     documents: &[Document],
     ledger: Option<&Ledger>,
     endpoint: Option<(&Endpoint, bool)>,
+    cancel: &AtomicBool,
+) -> Result<Run> {
+    run_planned(
+        req,
+        profiles,
+        documents,
+        ledger,
+        endpoint.map(|(e, c)| Planner::Endpoint(e, c)),
+        cancel,
+    )
+}
+pub fn run_planned(
+    req: &Request,
+    profiles: &[Profile],
+    documents: &[Document],
+    ledger: Option<&Ledger>,
+    endpoint: Option<Planner<'_>>,
     cancel: &AtomicBool,
 ) -> Result<Run> {
     let active = || {

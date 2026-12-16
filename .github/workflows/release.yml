@@ -1,4 +1,4 @@
-name: Build unsigned beta candidate
+name: Build unsigned manual candidate
 on:
   workflow_dispatch:
   push:
@@ -16,8 +16,8 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - run: cargo test --locked --all-targets
       - run: cargo build --locked --release
-      - name: Package and smoke-test unsigned beta
-        run: python scripts/package-beta.py --product cli --root . --output "${{ runner.temp }}/beta-dist"
+      - name: Package and smoke-test unsigned manual
+        run: python scripts/package-beta.py --stable-cli --product cli --root . --output "${{ runner.temp }}/beta-dist"
       - uses: actions/upload-artifact@v4
         with:
           name: beta-fatrocu-cli-${{ matrix.os }}

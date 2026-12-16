@@ -2,9 +2,13 @@
 
 Inspect Turkish receipts and Z reports from a terminal. The CLI and [Fatrocu Desktop](https://github.com/Fatrocu/Fatrocu) share the same Rust core, local store and approval rules.
 
-[Download 3.1.0-beta.4](https://github.com/Fatrocu/fatrocu-cli/releases/tag/3.1.0-beta.4) · [CLI guide](https://fatrocu.github.io/fatrocu-docs/cli/) · [Watch the 18-second demo](https://fatrocu.github.io/fatrocu-docs/cli/#demo) · [Release notes](docs/releases/3.1.0-beta.4.md)
+[Download 3.1.0](https://github.com/Fatrocu/fatrocu-cli/releases/tag/3.1.0) · [CLI guide](https://fatrocu.github.io/fatrocu-docs/cli/) · [Watch the 18-second demo](https://fatrocu.github.io/fatrocu-docs/cli/#demo) · [Release notes](docs/releases/3.1.0.md)
 
 [![A synthetic receipt number read two ways, held for review](https://fatrocu.github.io/fatrocu-docs/media/cli.webp)](https://fatrocu.github.io/fatrocu-docs/cli/#demo)
+
+## Invoices
+
+`fatrocu-cli process --profile ID --ocr --auto invoice.xml bill.pdf` creates local drafts from UBL XML and PDF invoices. Review the first page of scans and verify totals and VAT. See the [3.1 guide](docs/releases/3.1.0.md).
 
 ## Assistant
 
@@ -22,7 +26,7 @@ Offline matching recognizes supported Turkish and English phrases. The selected 
 
 ## Inspect one image
 
-Extract the unsigned x86_64 preview for Windows or Linux and put the executable on PATH. Install Tesseract with Turkish data. Run this from a private folder outside Git.
+Extract the unsigned x86_64 package for Windows or Linux and put the executable on PATH. Install Tesseract with Turkish data. Run this from a private folder outside Git.
 
 ```sh
 fatrocu-cli ocr receipt.jpg

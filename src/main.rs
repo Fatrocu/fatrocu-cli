@@ -87,8 +87,13 @@ enum Commands {
         /// Create local review drafts from images and single-page PDFs. Never call the endpoint.
         #[arg(long,conflicts_with_all=["endpoint","model","allow_remote_document_transfer","no_model"])]
         ocr: bool,
-        /// Detect receipt, Z report or fuel slip per file. Unknown types require manual selection.
-        #[arg(long, requires = "ocr", conflicts_with = "kind")]
+        /// Detect invoice, receipt, Z report or fuel slip per file. Unknown types require manual selection.
+        #[arg(
+            long,
+            visible_alias = "auto",
+            requires = "ocr",
+            conflicts_with = "kind"
+        )]
         detect_okc: bool,
         #[arg(long, value_enum, default_value = "e-archive")]
         kind: DocumentKind,
@@ -403,10 +408,8 @@ fn run() -> Result<()> {
             let mut result = vec![];
             let mut failed = false;
             for file in files {
-                let draft = if detect_okc {
-                    fatrocu_core::ocr::draft_detected(&file, &profile, &template, None)
-                } else if ocr {
-                    fatrocu_core::ocr::draft(&file, &profile, &template, kind, None)
+                let draft = if ocr {
+                    fatrocu_core::invoice::local(&file, &profile, &template, kind, detect_okc, None)
                 } else {
                     extraction::extract(
                         &file,

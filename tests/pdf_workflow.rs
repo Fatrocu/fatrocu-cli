@@ -91,3 +91,41 @@ fn local_preview_prefers_text_and_checks_snapshot() {
     assert!(read_page(&path, 0, None).is_err());
     assert!(read_page(&path, 1, Some("stale")).is_err());
 }
+
+#[test]
+fn local_drafts_are_unverified_retained_and_deduplicated_per_profile() {
+    use fatrocu_core::{ocr, storage::Store};
+    let temp = tempfile::tempdir().unwrap();
+    let file = temp.path().join("example.pdf");
+    pdf(&file);
+    let root = temp.path().join("data");
+    let store = Store::open(&root).unwrap();
+    let profile = Profile::new("Example".into(), "1234567890".into()).unwrap();
+    store.save_profile(&profile).unwrap();
+    let template = store.template("okc").unwrap();
+    let create = |p| ocr::draft(&file, p, &template, DocumentKind::Receipt, None).unwrap();
+    let d = store.import(&file, create(&profile)).unwrap();
+    assert_eq!(d.value("gross_total"), "120,00");
+    assert!(d.fields["gross_total"].needs_review);
+    assert!(d.taxes.is_empty() && d.model.is_none());
+    assert!(store.import(&file, create(&profile)).is_err());
+    let other = Profile::new("Other".into(), "9876543210".into()).unwrap();
+    store.save_profile(&other).unwrap();
+    store.import(&file, create(&other)).unwrap();
+    drop(store);
+    let store = Store::open(&root).unwrap();
+    let mut saved = store.document(&d.id).unwrap();
+    assert_eq!(saved.ocr, d.ocr);
+    saved.ocr = None;
+    assert!(store.review(&mut saved).is_err());
+    assert!(
+        ocr::draft(
+            &file,
+            &profile,
+            &template,
+            DocumentKind::Receipt,
+            Some("changed")
+        )
+        .is_err()
+    );
+}

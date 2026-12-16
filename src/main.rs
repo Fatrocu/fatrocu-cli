@@ -53,8 +53,11 @@ enum Commands {
         files: Vec<PathBuf>,
         #[arg(long)]
         profile: String,
-        #[arg(long, default_value = "e_archive")]
-        template: String,
+        #[arg(long)]
+        template: Option<String>,
+        /// Create local review drafts from images and single-page PDFs. Never call the endpoint.
+        #[arg(long,conflicts_with_all=["endpoint","model","allow_remote_document_transfer","no_model"])]
+        ocr: bool,
         #[arg(long, value_enum, default_value = "e-archive")]
         kind: DocumentKind,
         #[arg(long)]
@@ -228,7 +231,10 @@ fn run() -> Result<()> {
         .data_dir
         .map(Ok)
         .unwrap_or_else(storage::default_data_dir)?;
-    if !matches!(cli.command, Commands::Inbox { .. }) {
+    if !matches!(
+        cli.command,
+        Commands::Inbox { .. } | Commands::Process { ocr: true, .. }
+    ) {
         startup(root.clone());
     }
     let mut store = Store::open(root)?;
@@ -267,10 +273,17 @@ fn run() -> Result<()> {
             model,
             allow_remote_document_transfer,
             no_model,
+            ocr,
             no_merge_taxes,
         } => {
             let profile = store.profile(&profile)?;
-            let template = store.template(&template)?;
+            let template = store.template(template.as_deref().unwrap_or(
+                if kind == DocumentKind::EArchive {
+                    "e_archive"
+                } else {
+                    "okc"
+                },
+            ))?;
             let mut connection = store.settings()?.endpoint;
             if let Some(url) = endpoint {
                 connection.url = url;
@@ -278,23 +291,27 @@ fn run() -> Result<()> {
             if let Some(model) = model {
                 connection.model = model;
             }
-            if connection.is_remote() && !no_model {
+            if connection.is_remote() && !no_model && !ocr {
                 eprintln!("{}", connection.disclosure());
                 connection.authorize(allow_remote_document_transfer)?;
             }
             let mut result = vec![];
             let mut failed = false;
             for file in files {
-                match extraction::extract(
-                    &file,
-                    &profile,
-                    &template,
-                    kind,
-                    &connection,
-                    allow_remote_document_transfer,
-                    !no_model,
-                )
-                .and_then(|mut d| {
+                let draft = if ocr {
+                    fatrocu_core::ocr::draft(&file, &profile, &template, kind, None)
+                } else {
+                    extraction::extract(
+                        &file,
+                        &profile,
+                        &template,
+                        kind,
+                        &connection,
+                        allow_remote_document_transfer,
+                        !no_model,
+                    )
+                };
+                match draft.and_then(|mut d| {
                     d.merge_taxes = !no_merge_taxes;
                     store.import(&file, d)
                 }) {

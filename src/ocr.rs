@@ -1,4 +1,4 @@
-//! Local text preview only. Never turn OCR output into a verified field.
+//! Local text and unverified review drafts. Never approve an OCR value here.
 pub use crate::second_pass::Review;
 use crate::{
     extraction::{render_page, run_helper},
@@ -13,12 +13,49 @@ use std::{fs, path::Path, process::Command};
 pub struct Preview {
     pub page: u32,
     pub pages: u32,
+    #[serde(skip)]
+    pub source_sha256: String,
     pub method: &'static str,
     pub text: String,
     #[serde(flatten)]
     pub review: Review,
     pub deskewed: bool,
     pub quality: Option<Quality>,
+}
+
+/// One source per draft. Do not treat an aggregate VAT amount as an itemized tax row.
+pub fn draft(
+    source: &Path,
+    profile: &crate::model::Profile,
+    template: &crate::model::Template,
+    kind: crate::model::DocumentKind,
+    expected: Option<&str>,
+) -> Result<crate::model::Document> {
+    use crate::model::{Document, DocumentKind};
+    ensure!(
+        (kind == DocumentKind::EArchive) == (template.family == DocumentKind::EArchive),
+        "Document kind does not match template family"
+    );
+    let page = read_page(source, 1, expected)?;
+    ensure!(
+        page.pages == 1,
+        "Local OCR drafts require a single page. Split the PDF or review each page separately."
+    );
+    let mut draft = Document::blank(profile, template, kind);
+    draft.source_sha256 = page.source_sha256;
+    draft.extraction_method = page.method.into();
+    for item in &page.review.candidates {
+        if let Some(field) = draft.fields.get_mut(&item.field) {
+            field.value = Some(if item.field == "date" {
+                crate::extraction::normalize_date(&item.value)
+            } else {
+                item.value.clone()
+            });
+            field.needs_review = true;
+        }
+    }
+    draft.ocr = Some(page.review);
+    Ok(draft)
 }
 
 pub fn supported(path: &Path) -> bool {
@@ -59,6 +96,7 @@ pub fn read_page(source: &Path, page: u32, expected: Option<&str>) -> Result<Pre
             return Ok(Preview {
                 page,
                 pages,
+                source_sha256: hash,
                 method: "pdf_text",
                 text: text.trim().to_owned(),
                 review: Review::first(text.trim()),
@@ -98,6 +136,7 @@ pub fn read_page(source: &Path, page: u32, expected: Option<&str>) -> Result<Pre
     Ok(Preview {
         page,
         pages,
+        source_sha256: hash,
         method: "tesseract_tur",
         text: text.trim().to_owned(),
         review,

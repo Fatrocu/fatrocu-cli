@@ -499,3 +499,23 @@ fn claude_messages_protocol_uses_the_document_free_mock_endpoint() {
     );
     server.join().unwrap();
 }
+
+#[test]
+fn a_disagreement_requires_a_value_even_with_a_missing_field_acknowledgment() {
+    let mut d = complete();
+    d.set("gross_total", None);
+    d.ocr=Some(serde_json::from_value(serde_json::json!({
+        "candidates":[],"conflicts":[{"field":"gross_total","first":"15,00","second":"75,00","line":1}],
+        "second_pass":"rapidocr","regions":1
+    })).unwrap());
+    assert!(
+        !d.issues()
+            .iter()
+            .find(|i| i.path == "gross_total")
+            .unwrap()
+            .acknowledgeable
+    );
+    assert!(d.approve(&["gross_total".into()]).is_err());
+    d.set("gross_total", Some("75,00".into()));
+    d.approve(&[]).unwrap();
+}

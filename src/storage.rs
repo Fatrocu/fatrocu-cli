@@ -232,6 +232,13 @@ impl Store {
             .to_string_lossy()
             .into();
         d.source_sha256 = hex::encode(Sha256::digest(&bytes));
+        if d.ocr.is_some() {
+            let exists:bool=self.db.query_row("SELECT EXISTS(SELECT 1 FROM documents WHERE profile_id=?1 AND json_extract(json,'$.source_sha256')=?2)", params![d.profile_id,d.source_sha256], |r|r.get(0))?;
+            ensure!(
+                !exists,
+                "This exact file was already imported for this taxpayer. Check Review and Approved."
+            );
+        }
         d.revision = 1;
         let name = format!("{}.{}", d.id, extension);
         let dest = self.root.join("sources").join(&name);

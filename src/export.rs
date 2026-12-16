@@ -52,6 +52,7 @@ pub fn export(documents: &[Document], format: ExportFormat, path: &Path) -> Resu
             d.profile_id.clone(),
             match d.kind {
                 DocumentKind::EArchive => "e_archive",
+                DocumentKind::Receipt => "receipt",
                 DocumentKind::ZReport => "z_report",
                 DocumentKind::Utts => "utts",
             }
@@ -64,6 +65,7 @@ pub fn export(documents: &[Document], format: ExportFormat, path: &Path) -> Resu
         ExportFormat::Json => {
             let mut docs = documents.to_vec();
             for d in &mut docs {
+                d.ocr = None;
                 d.taxes = d.tax_view()?;
             }
             serde_json::to_writer_pretty(output.as_file_mut(), &docs)?;

@@ -2,9 +2,23 @@
 
 Inspect Turkish receipts and Z reports from a terminal. The CLI and [Fatrocu Desktop](https://github.com/Fatrocu/Fatrocu) share the same Rust core, local store and approval rules.
 
-[Download 3.1.0-beta.2](https://github.com/Fatrocu/fatrocu-cli/releases/tag/3.1.0-beta.2) · [CLI guide](https://fatrocu.github.io/fatrocu-docs/cli/) · [Watch the 18-second demo](https://fatrocu.github.io/fatrocu-docs/cli/#demo) · [Release notes](docs/releases/3.1.0-beta.2.md)
+[Download 3.1.0-beta.3](https://github.com/Fatrocu/fatrocu-cli/releases/tag/3.1.0-beta.3) · [CLI guide](https://fatrocu.github.io/fatrocu-docs/cli/) · [Watch the 18-second demo](https://fatrocu.github.io/fatrocu-docs/cli/#demo) · [Release notes](docs/releases/3.1.0-beta.3.md)
 
 [![A synthetic receipt number read two ways, held for review](https://fatrocu.github.io/fatrocu-docs/media/cli.webp)](https://fatrocu.github.io/fatrocu-docs/cli/#demo)
+
+## Assistant
+
+Run a task on saved documents. Replace the IDs with explicitly selected taxpayers.
+
+```sh
+fatrocu-cli agent --profile ID1 --profile ID2 --month 2026-12 --allow-draft "Z raporlarını ve okunamayan fişleri kontrol et. Mesaj taslağı hazırla."
+fatrocu-cli agent --profile ID1 --month 2026-12 --ledger ledger.csv --english "Check ledger and duplicates"
+fatrocu-cli agent --profile ID1 --month 2026-12 --allow-preview "Prepare import preview"
+```
+
+Use "list documents" for the inventory. Results include the tool counts, document IDs and revisions, and relevant ledger line numbers. Protect the JSON like the original documents. Use one taxpayer per CSV. Use `--model-plan` to opt into the configured planner. Remote planning additionally requires `--allow-remote-prompt` each time.
+
+Offline matching recognizes supported Turkish and English phrases. The selected profiles and month define scope. Check undated documents separately. Optional model planning sends the task text and permitted tool names to the configured endpoint. Keep sensitive details out of the prompt. The assistant cannot approve, export, post or send messages. Verify each suggestion.
 
 ## Inspect one image
 
@@ -27,7 +41,7 @@ fatrocu-cli process --ocr --kind receipt --profile PROFILE_ID ./Inbox/receipt-00
 
 Use `--kind z-report` for a daily closing report. Review the source and printed VAT breakdown before approving a record. See [local OCR setup](#local-ocr-drafts) for the optional second pass. The examples above do not use a model server.
 
-## Mixed OKC batches (development build)
+## Mixed OKC batches
 
 ```sh
 fatrocu-cli process --ocr --detect-okc --profile PROFILE_ID receipt.png closing.jpg
@@ -145,7 +159,7 @@ This generates a temporary synthetic set, checks source hashes and compares the 
 
 For uneven lighting the first pass uses adaptive thresholding. A quality score below 85 leaves draft fields blank for manual entry, while the preview still shows any readings. A high image score never authorizes an export.
 
-## Reconcile a month (development branch)
+## Reconcile a month
 
 ```sh
 fatrocu-cli reconcile --profile PROFILE_ID --month 2026-12 --ledger /path/outside/git/ledger.csv

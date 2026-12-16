@@ -85,13 +85,7 @@ pub fn extract(
         (kind == DocumentKind::EArchive) == (template.family == DocumentKind::EArchive),
         "Document kind does not match template family"
     );
-    let metadata = std::fs::metadata(source)?;
-    use sha2::{Digest, Sha256};
-    let source_hash = hex::encode(Sha256::digest(std::fs::read(source)?));
-    ensure!(
-        metadata.len() > 0 && metadata.len() <= 100 * 1024 * 1024,
-        "Source must be between 1 byte and 100 MiB"
-    );
+    let source_hash = crate::storage::source_digest(source)?;
     let ext = source
         .extension()
         .and_then(|s| s.to_str())
@@ -234,7 +228,7 @@ pub fn extract(
         }
     }
     ensure!(
-        source_hash == hex::encode(Sha256::digest(std::fs::read(source)?)),
+        source_hash == crate::storage::source_digest(source)?,
         "Source changed during extraction; retry import"
     );
     document.source_sha256 = source_hash;

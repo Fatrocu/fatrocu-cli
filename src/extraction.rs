@@ -148,7 +148,9 @@ pub fn extract(
             .is_ok();
             if has_bbox {
                 let raw = std::fs::read_to_string(bbox)?;
-                let parsed = roxmltree::Document::parse(&raw)?;
+                // Poppler emits an XHTML doctype. Keep DTDs disabled for all document XML.
+                let raw=raw.strip_prefix(r#"<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Transitional//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-transitional.dtd">"#).unwrap_or(&raw);
+                let parsed = roxmltree::Document::parse(raw)?;
                 let content = parsed
                     .descendants()
                     .filter(|n| n.has_tag_name("line"))
@@ -178,7 +180,23 @@ pub fn extract(
         _ => anyhow::bail!("Unsupported document type: {ext}"),
     }
     if let Some(text) = &text {
-        parse_labeled_text(text, &mut document);
+        if ext == "pdf" && kind == DocumentKind::EArchive {
+            let path = scratch.path().join("layout.txt");
+            let layout = run_helper(
+                Command::new("pdftotext")
+                    .args(["-layout", "-enc", "UTF-8"])
+                    .arg(source)
+                    .arg(&path),
+            )
+            .ok()
+            .and_then(|_| std::fs::read_to_string(path).ok());
+            if crate::invoice::parse(layout.as_deref().unwrap_or(text), &mut document) {
+                document.extraction_method = "invoice_pdf".into();
+            }
+        }
+        if document.extraction_method != "invoice_pdf" {
+            parse_labeled_text(text, &mut document);
+        }
     }
     document.direction(profile);
     let complete = document.issues().is_empty();

@@ -1,6 +1,6 @@
 [package]
 name = "fatrocu-cli"
-version = "3.1.0-beta.4"
+version = "3.1.0"
 edition = "2024"
 description = "Local document extraction, review and export for Fatrocu"
 license = "MIT"
@@ -19,6 +19,7 @@ directories = "6"
 hex = "0.4"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 pdf-extract = "0.12"
+ring = "0.17"
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls"] }
 roxmltree = "0.21"
 rusqlite = { version = "0.37", features = ["bundled", "backup"] }
@@ -38,3 +39,6 @@ zip = { version = "9.3", default-features = false, features = ["deflate"] }
 lto = true
 codegen-units = 1
 strip = true
+
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1", features = ["fs"] }
